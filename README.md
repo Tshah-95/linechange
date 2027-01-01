@@ -163,6 +163,13 @@ Hatchet holds back what would crowd, over all the workers: 15 agents at once for
 (`aPart` changes it). The logins are counted as a worker starts, so start it again after adding one. `stage` says who goes first when places are short:
 later stages do, so that work nearly done is finished before more is begun.
 
+All workflows share the limit on logins. Of each provider's places, `leave` in the config says how many one kind of agent keeps free for the others, so
+that a run of eighty does not hold up a run of one.
+
+Two versions of a workflow can be at work side by side. `connect("v2-")` puts a name before all that the engine is given, and workers and
+starts that say the same one find each other and nothing else. `start` waits until a worker has taken the
+workflow up, since the engine drops one it does not know and says nothing. `unfinished(hatchet, workflow)` counts what is waiting or at work, which tells a worker of an old version when it can go.
+
 ## What it settles, so an agent need not
 
 Each run keeps `~/.linechange/runs/<agent>/<run>/`: `run.json` (what it was given), `events.jsonl` (all it did), `result.json`, and `work/`, its folder.

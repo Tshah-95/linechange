@@ -33,6 +33,8 @@ export type Config = {
   logins: Record<Provider, (string | ApiKey)[]>;
   /** Agents at once on each login. */
   atOnce: Record<Provider, number>;
+  /** Places on each provider that one kind of agent leaves to the others, however many of it wait. */
+  leave: Record<Provider, number>;
   /** An agent asks for a grade, never a model, so moving every agent to a new model is one line, and the
    * same agent can run on either provider. */
   models: Record<Grade, Record<Provider, string>>;
@@ -59,6 +61,7 @@ const usual = (): Config => ({
   state: home(".linechange/state"),
   logins: { claude: [home(".claude")], codex: [home(".codex")] },
   atOnce: { claude: 15, codex: 15 },
+  leave: { claude: 0, codex: 0 },
   models: {
     /** Judgment, reading that others rely on, settling a disagreement. */
     best: { claude: "claude-opus-5-6", codex: "gpt-6.2-sol" },

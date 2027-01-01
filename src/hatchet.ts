@@ -19,10 +19,12 @@ import { type AgentRun, RunOver, runAgent } from "./run.js";
 // plain code that reads each answer's type and decides what runs next. Hatchet keeps every step's
 // answer, so a workflow whose worker stops goes on from the last finished step.
 
-export function connect() {
+/** `space` goes before every name the engine is given. Workers of one space take nothing of another's, so two
+ * versions of a workflow can be at work side by side, each run on the code it was started with. */
+export function connect(space?: string) {
   if (!process.env.HATCHET_CLIENT_TOKEN)
     throw new Error("No Hatchet token: set HATCHET_CLIENT_TOKEN, from your engine's dashboard.");
-  return HatchetClient.init();
+  return space ? HatchetClient.init({ namespace: space }) : HatchetClient.init();
 }
 export type Hatchet = ReturnType<typeof connect>;
 
@@ -163,6 +165,40 @@ export type AgentTask<In, Out> = { agent: Agent<In, Out>; stage: Stage; task: Js
  * cut off, so it must be safe to run twice. */
 export type CodeTask<In, Out> = { task: Json; readonly types?: [In, Out] };
 
+/** The engine's id of a workflow, in the space of this connection. The client's own lookup leaves the space out and takes
+ * a name that is only like it, so it finds another version's workflow and says nothing. */
+async function idOf(hatchet: Hatchet, workflow: string): Promise<string | undefined> {
+  const name = `${hatchet.config.namespace ?? ""}${workflow}`;
+  const { rows } = await hatchet.workflows.list({ name });
+  return rows?.find((row) => row.name === name)?.metadata.id;
+}
+
+/** Waits until a worker has told the engine of a workflow: one started before that gets an id and is then dropped
+ * without a word. A worker needs a second or two to come up. */
+async function known(hatchet: Hatchet, workflow: string, seconds = 60): Promise<void> {
+  for (let left = seconds * 2; !(await idOf(hatchet, workflow)); left--) {
+    if (left <= 0)
+      throw new Error(`No worker has taken up ${workflow} in ${seconds} seconds: look at its log.`);
+    await new Promise((done) => setTimeout(done, 500));
+  }
+}
+
+/** How many of these workflows are waiting or at work, in the space of this connection. */
+export async function unfinished(hatchet: Hatchet, workflow: string): Promise<number> {
+  const id = await idOf(hatchet, workflow);
+  if (!id) return 0;
+  const { rows } = await hatchet.runs.list({
+    workflowNames: [`${hatchet.config.namespace ?? ""}${workflow}`],
+    // As long as one may take.
+    since: new Date(Date.now() - 8 * 86_400_000),
+    statuses: ["QUEUED", "RUNNING"] as never,
+    includePayloads: false,
+    onlyTasks: false,
+    limit: 100,
+  });
+  return rows.length;
+}
+
 /** How many agents may be at work on each provider, over every worker: what its logins bear together.
  * Worked out as a worker starts, so one is started again after a login is added. */
 const places = (provider: Provider) => {
@@ -171,6 +207,9 @@ const places = (provider: Provider) => {
   const subscriptions = logins.filter((login) => !login.keyIn).length;
   return Math.max(1, subscriptions || logins.length) * config().atOnce[provider];
 };
+
+const byProvider = (of: (provider: Provider) => number) =>
+  `input.on == 'claude' ? ${of("claude")} : ${of("codex")}`;
 
 function taskOf(hatchet: Hatchet, agent: Agent<Json, Json>, options: AgentOptions) {
   return hatchet.task<Json, Json>({
@@ -188,9 +227,18 @@ function taskOf(hatchet: Hatchet, agent: Agent<Json, Json>, options: AgentOption
         maxRuns: options.aPart ?? 8,
         limitStrategy: ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN,
       },
+      // The engine counts this one for each kind of agent by itself.
       {
         expression: "input.on",
-        maxRuns: `input.on == 'claude' ? ${places("claude")} : ${places("codex")}`,
+        maxRuns: byProvider((p) => Math.max(1, places(p) - config().leave[p])),
+        limitStrategy: ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN,
+      },
+      // And this one for all of them together, whatever their workflow or space: the logins are the same.
+      {
+        name: "logins",
+        isTenantScoped: true,
+        expression: "input.on",
+        maxRuns: byProvider(places),
         limitStrategy: ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN,
       },
     ],
@@ -403,8 +451,9 @@ export function bind(hatchet: Hatchet, workflows: Workflow[]) {
   return { flows, codes: [...codes.values()], agents: [...agents.values()].map((a) => a.task) };
 }
 
-/** Starts one workflow, and gives its id and its answer to come. */
+/** Starts one workflow, once a worker has taken it up, and gives its id and its answer to come. */
 export async function start<In, Out>(hatchet: Hatchet, workflow: Workflow<In, Out>, input: In) {
+  await known(hatchet, workflow.name);
   const started = await bind(hatchet, [workflow]).flows.get(workflow.name).runNoWait(input);
   return {
     id: (await started.getWorkflowRunId()) as string,

@@ -137,3 +137,32 @@ describe("what a workflow uses", () => {
     expect(agents[0].concurrency[1].maxRuns).toBe("input.on == 'claude' ? 60 : 7");
   });
 });
+
+describe("the limits on agents", () => {
+  const given = (leave: number) => {
+    configure({
+      logins: {
+        claude: [1, 2, 3].map(() => mkdtempSync(join(tmpdir(), "claude-"))),
+        codex: [{ keyIn: "HOME" }],
+      },
+      atOnce: { claude: 15, codex: 15 },
+      leave: { claude: leave, codex: leave },
+    });
+    const one = defineWorkflow({
+      name: "one",
+      description: "",
+      build: (uses) => {
+        uses.agent(writer);
+        return async () => null;
+      },
+    });
+    return (bind(engine, [one]).agents[0] as Any).concurrency as Any[];
+  };
+  it("count every workflow's agents together by login, and leave places for other kinds", () => {
+    const [, kind, all] = given(10);
+    expect(all).toMatchObject({ name: "logins", isTenantScoped: true });
+    expect(all.maxRuns).toBe("input.on == 'claude' ? 45 : 15");
+    expect(kind.maxRuns).toBe("input.on == 'claude' ? 35 : 5");
+    expect(given(20)[1].maxRuns).toBe("input.on == 'claude' ? 25 : 1");
+  });
+});
