@@ -120,7 +120,11 @@ const final = await flow.step(write, {
 });
 ```
 
-Whoever has the answer sends it: `await tell(hatchet, `approve:${id}`, { ok: true, note: "Shorter" })`, with the `id` that `start` gave.
+Whoever has the answer sends it, with the `id` that `start` gave:
+
+```ts
+await tell(hatchet, `approve:${id}`, { ok: true, note: "Shorter" });
+```
 
 - It gives `null` once `within` is over. Without `within` it waits as long as the workflow may take, which is a week unless the workflow's own `within` or `workflow_time` in the settings says more.
 - An answer sent before the wait began still counts. Waiting for the same event again waits for a new one.
