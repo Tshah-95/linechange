@@ -1,13 +1,12 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Codex, type ThreadItem } from "@openai/codex-sdk";
 import type { Rules } from "./access.js";
 import { added, codexCompactions } from "./compactions.js";
 import { type Answer, type Job, plainEnv } from "./events.js";
 import { codexHome, keyOf, LoginLimited, SignedOut } from "./logins.js";
 import { written } from "./price.js";
+import { codexProgram } from "./programs.js";
 import { SERVER } from "./tools.js";
 
 // An agent on the Codex SDK, in a home of its own (codexHome). Its ways that this file settles:
@@ -66,19 +65,6 @@ export function profile(rules: Rules, program?: string): string {
     paths.set(`${p}/**/.env.*`, "deny");
   }
   return `{${[...paths].map(([p, may]) => `${JSON.stringify(p)}=${JSON.stringify(may)}`).join(",")}}`;
-}
-
-/** The program the SDK's own package brings, found the way the SDK finds it. */
-function codexProgram(): string {
-  const sdk = fileURLToPath(import.meta.resolve("@openai/codex-sdk"));
-  const codex = createRequire(sdk).resolve("@openai/codex/package.json");
-  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
-  const [name, triple] =
-    process.platform === "darwin"
-      ? [`darwin-${process.arch}`, `${arch}-apple-darwin`]
-      : [`linux-${process.arch}`, `${arch}-unknown-linux-musl`];
-  const vendor = dirname(createRequire(codex).resolve(`@openai/codex-${name}/package.json`));
-  return join(vendor, "vendor", triple, "bin", "codex");
 }
 
 const cut = (value: unknown) => (typeof value === "string" ? value : (JSON.stringify(value) ?? ""));

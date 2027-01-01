@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { type Amount, config, type Limit, type Provider } from "./config.js";
 import { thisWorker } from "./mark.js";
 import { areThere, type Proc } from "./processes.js";
@@ -31,13 +32,24 @@ create index if not exists used_at on used (at);
 create index if not exists used_run on used (run);
 `;
 
+/** Node 22 warns that its SQLite is new each time it is loaded, which is nothing a person can act on. */
+function sqlite() {
+  const warn = process.emitWarning;
+  process.emitWarning = () => {};
+  try {
+    return createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  } finally {
+    process.emitWarning = warn;
+  }
+}
+
 const open = new Map<string, DatabaseSync>();
 function db(): DatabaseSync {
   const { state } = config();
   let one = open.get(state);
   if (!one) {
     mkdirSync(state, { recursive: true, mode: 0o700 });
-    one = new DatabaseSync(join(state, "ledger.db"));
+    one = new (sqlite().DatabaseSync)(join(state, "ledger.db"));
     one.exec(
       "pragma busy_timeout = 10000; pragma journal_mode = wal; pragma synchronous = normal;",
     );

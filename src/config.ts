@@ -1,11 +1,11 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { amended, readSettings, type Settings } from "./settings.js";
 
 // What differs between one person's machine and another's, in one place. Everything has a value that
-// works with one Claude login and one Codex login; `configure` changes what should be otherwise, from a
-// TOML file or from code.
+// works with one Claude login and one Codex login. The machine's own file goes over that, where there is
+// one, and `configure` over both, from a TOML file or from code.
 
 export type Provider = "claude" | "codex";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -108,9 +108,13 @@ const drives = () =>
         .map((name) => join("/mnt", name))
     : [];
 
+/** Where everything of ours is on this machine, its settings file first. */
+export const ourHome = () => process.env.LINECHANGE_HOME ?? home(".linechange");
+export const machineFile = () => join(ourHome(), "settings.toml");
+
 const usual = (): Config => ({
-  folder: home(".linechange"),
-  state: home(".linechange/state"),
+  folder: ourHome(),
+  state: join(ourHome(), "state"),
   logins: { claude: [home(".claude")], codex: [home(".codex")], atOnce: 15, spread: "even" },
   limits: { eachWorkflow: {}, workflows: {} },
   steps: {
@@ -143,7 +147,11 @@ const usual = (): Config => ({
     ".rustup",
     ".nvm",
     ".volta",
-  ].map((path) => home(path)),
+    ".local/share/fnm",
+  ]
+    .map((path) => home(path))
+    // And the one this runs on, wherever that is.
+    .concat(dirname(process.execPath)),
 });
 
 /** What was given, in order: the later has the last word. */
@@ -152,7 +160,19 @@ const given: Given[] = [];
 let now: Config | null = null;
 let looked = 0;
 
-const build = () => given.reduce((all, { said }) => amended(all, said), usual());
+const fromFile = (file: string): Given => ({
+  said: readSettings(file),
+  file,
+  changed: statSync(file, { throwIfNoEntry: false })?.mtimeMs,
+});
+let begun = false;
+function build(): Config {
+  if (!begun) {
+    begun = true;
+    if (existsSync(machineFile())) given.unshift(fromFile(machineFile()));
+  }
+  return given.reduce((all, { said }) => amended(all, said), usual());
+}
 
 /** A file is looked at again when it has changed, so a limit can be moved while agents work. Where runs
  * and state are kept stays as it was until a restart. One that no longer reads is passed over. */
@@ -183,8 +203,7 @@ export function config(): Config {
  * it is, down to the single number. */
 export function configure(settings: string | Settings): Config {
   if (typeof settings === "string") {
-    const changed = statSync(settings, { throwIfNoEntry: false })?.mtimeMs;
-    given.push({ said: readSettings(settings), file: settings, changed });
+    given.push(fromFile(settings));
   } else {
     for (const login of [settings.logins?.claude, settings.logins?.codex].flatMap((l) => l ?? []))
       if (typeof login === "object" && "keyIn" in login && !/^\w+$/.test(login.keyIn))

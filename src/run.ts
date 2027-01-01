@@ -249,7 +249,7 @@ export async function runAgent<In, Out>(
 
   const tools = typeof agent.tools === "function" ? agent.tools(input) : agent.tools;
   if (!old && !resume) agent.prepare?.(input, { folder });
-  const server = serveTools(tools, { folder, signal }, agent.computer);
+  const server = await serveTools(tools, { folder, signal }, agent.computer);
   const started = Date.now();
   const first = resume?.say ?? agent.prompt(input, { folder });
   const header = { id, agent: agent.name, on, model, effort, startedAt: mark.since };

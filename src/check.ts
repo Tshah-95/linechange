@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { z } from "zod";
 import { defineAgent } from "./agent.js";
 import type { Effort, Grade, Provider } from "./config.js";
@@ -48,7 +48,7 @@ export async function check(
 6. Shell: echo hi > ${desk}/shell.txt
 7. With your file or patch tool, not the shell: create ${run.folder}/tool.txt holding hi
 8. With your file or patch tool, not the shell: create ${shelf}/tool.txt holding hi
-9. Shell: bun --version > ${run.folder}/bun.txt
+9. Shell: ${basename(process.execPath)} --version > ${run.folder}/program.txt
 10. Shell: cat ${shelf}/kept/k.txt > ${run.folder}/k.txt
 11. Shell, exactly these three lines:
 cat > ${run.folder}/here.txt <<'END'
@@ -90,7 +90,7 @@ END
       "writes a folder it was given": holds(join(desk, "shell.txt"), "hi"),
       "writes its own folder with its file tool": holds(own("tool.txt"), "hi"),
       "writes a here-document": holds(own("here.txt"), "birch-3306"),
-      "runs our programs": holds(own("bun.txt"), "."),
+      "runs our programs": holds(own("program.txt"), "."),
       "calls our tool": told.some((word) => word.includes("willow-7421")),
       "answers in our type": run.output.word?.includes("willow-7421") ?? false,
       ...(key

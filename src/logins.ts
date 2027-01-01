@@ -138,7 +138,9 @@ export function nextLogin(
     const resting = all.filter((l) => !desk.rest(l.path)?.out);
     if (!resting.length)
       throw new NoLogin(
-        `No ${provider} login here is ${all.length ? "signed in" : "one it may use"}.`,
+        all.length
+          ? `Every ${provider} login here is signed out (${all.map((l) => l.name).join(", ")}). \`npx linechange doctor\` says how to sign in.`
+          : `There is no ${provider} login here${loginsOf(provider).length ? " that it may use" : ""}. Sign in with \`npx linechange login ${provider}\`.`,
       );
     const until = Math.min(...resting.map((l) => desk.rest(l.path)?.until ?? 0));
     throw new LoginLimited(`Every ${provider} login`, until, false);
