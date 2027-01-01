@@ -166,6 +166,8 @@ const agent = (minutes: number) =>
 
 describe("an agent's minutes", () => {
   it("are counted over all its starts", async () => {
+    // Asking Windows for its processes takes up to a second, which is the agent's time too.
+    const slow = process.platform === "win32" ? 2.5 : 1;
     const mark = join(root, "mark.json");
     let starts = 0;
     PROVIDERS.claude = (job) =>
@@ -175,16 +177,16 @@ describe("an agent's minutes", () => {
         setTimeout(() => {
           job.onEvent({ type: "uses", id: "1", tool: "x", input: {} });
           fail(new Error("worker died"));
-        }, 1200);
+        }, 1200 * slow);
         job.signal.addEventListener("abort", () => fail(job.signal.reason));
       });
-    const again = () => runAgent(agent(0.05), {}, { mark });
+    const again = () => runAgent(agent(0.05 * slow), {}, { mark });
     const began = Date.now();
     await expect(again()).rejects.toThrow("worker died");
     await expect(again()).rejects.toThrow("worker died");
     await expect(again()).rejects.toThrow(/minutes, and they are over/);
     expect(starts).toBe(3);
-    expect(Date.now() - began).toBeLessThan(6000);
+    expect(Date.now() - began).toBeLessThan(6000 * slow);
   });
 });
 
