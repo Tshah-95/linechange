@@ -38,6 +38,12 @@ A paused agent has no process. It gives its login's place to others, and its min
 - After a long pause its first call costs more, since the provider's cache of its conversation is gone.
 - A workflow's own time goes on, a week unless you set `workflow_time`. And Claude deletes conversations after a while: 30 days unless `cleanupPeriodDays` in Claude's settings says otherwise. An agent can't go on without its conversation.
 
+## When a workflow asks you something
+
+The question and its type are kept on this machine, and then whatever goes with it is opened, such as a thread in T3 Code. No agent of the workflow runs while it waits. Its worker has to be up to hear the answer; one that comes while it is down is kept.
+
+`npx linechange answer` checks the answer against the type before the workflow goes on, so an agent can fill it in for you without a password to the engine. It is told to wait until you have decided, and to keep your own words with the answer. Nothing but that instruction stops it from answering early: don't let a question alone guard something you couldn't undo.
+
 ## When a run gets old
 
 Runs are deleted 30 days after anything last happened in them, with the answers their workflow kept and Codex's conversations. Set `keep_days` to another number, or to `"forever"`. A run that is at work or paused stays. linechange looks once a day, when something starts.

@@ -88,6 +88,15 @@ const shape = (path: z.ZodType<string>) => {
         eachWorkflow: limit.optional(),
         workflows: z.record(z.string(), limit).optional(),
       }),
+      ask: z
+        .strictObject({
+          t3: z.strictObject({
+            project: path,
+            provider: z.string().optional(),
+            model: z.string().optional(),
+          }),
+        })
+        .partial(),
       steps: z
         .strictObject({
           retries: z.int().nonnegative(),

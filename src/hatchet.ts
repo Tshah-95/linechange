@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { durationToMs } from "@hatchet-dev/typescript-sdk/v1/client/duration.js";
 import {
   ConcurrencyLimitStrategy,
   type DurableContext,
@@ -11,6 +13,7 @@ import {
 } from "@hatchet-dev/typescript-sdk/v1/index.js";
 import { z } from "zod";
 import type { Agent } from "./agent.js";
+import { type Asking, type Opens, putQuestion, settled, takenAnswer, usually } from "./ask.js";
 import { cleanNowAndThen } from "./clean.js";
 import { config, type Effort, type Grade, type Provider, stepsFolder } from "./config.js";
 import { limitOf, mayBegin, turnOf } from "./ledger.js";
@@ -175,6 +178,18 @@ export type AgentTask<In, Out> = {
  * cut off, so it must be safe to run twice. */
 export type CodeTask<In, Out> = { task: Json; readonly types?: [In, Out] };
 
+/** A question to a person, by the type of its answer. */
+export type AskTask<T> = { task: Json; name: string; answer: z.ZodType<T> };
+/** What is asked this time. */
+export type Asked = {
+  title?: string;
+  question: string;
+  /** All that somebody needs to look into it: what was done, what is not clear, and where everything is. */
+  context?: string;
+  /** How long it waits for an answer, such as "48h". As long as the workflow may take unless said. */
+  within?: Duration;
+};
+
 /** The engine's id of a workflow, in the space of this connection. The client's own lookup leaves the space out and takes
  * a name that is only like it, so it finds another version's workflow and says nothing. */
 async function idOf(hatchet: Hatchet, workflow: string): Promise<string | undefined> {
@@ -325,6 +340,8 @@ export class Flow {
     private readonly began: () => Promise<Date> = async () => new Date(0),
     /** For each event that was waited for, when that was over. */
     private readonly heard = new Map<string, Date>(),
+    /** Aborted as this workflow ends, for a question nobody waited for. */
+    private readonly over = new AbortController(),
   ) {}
   readonly #key = () => `${this.prefix}${this.#asked++}`;
 
@@ -405,7 +422,15 @@ export class Flow {
     for (let rounds = 1; ; rounds++) {
       const wrong = await check(
         run,
-        new Flow(this.ctx, this.workflow, `${key}.${rounds}.`, this.spent, this.began, this.heard),
+        new Flow(
+          this.ctx,
+          this.workflow,
+          `${key}.${rounds}.`,
+          this.spent,
+          this.began,
+          this.heard,
+          this.over,
+        ),
       );
       if (!wrong.length || rounds >= most) return { ...run, dollars, wrong, rounds };
       run = await this.#agent(`${key}.${rounds}`, task, {
@@ -446,6 +471,39 @@ export class Flow {
     return isPaused(names) ? played(names, this.ctx.abortController?.signal).then(run) : run();
   }
 
+  /** Asks a person, and gives their typed answer; null if `within` is over first. What was opened for it can be
+   * a place to look into things for days, and to start other work: only the answer makes this go on. Without
+   * `await` the workflow goes on meanwhile, and waits where it needs the answer. */
+  ask<T>(task: AskTask<T>, asked: Asked): Promise<T | null> {
+    const answer = this.#ask(this.#key(), task, asked);
+    // Whoever waits for it hears of a failure. Where nobody does, it must not end the worker.
+    answer.catch(() => {});
+    return answer;
+  }
+  async #ask<T>(
+    key: string,
+    { task, name, answer }: AskTask<T>,
+    { title = name, question, context = "", within }: Asked,
+  ): Promise<T | null> {
+    const { signal: over } = this.over;
+    const stopped = this.ctx.abortController?.signal;
+    const signal = stopped ? AbortSignal.any([stopped, over]) : over;
+    const names = [this.workflow, this.id];
+    if (isPaused(names)) await played(names, signal);
+    // The same each time this workflow comes by here, and short enough to type.
+    const ref = `${name}-${createHash("sha256").update(`${this.id} ${key}`).digest("hex").slice(0, 6)}`;
+    const { $schema: _, ...schema } = z.toJSONSchema(answer, { io: "input" });
+    const asking: Asking = {
+      ...{ ref, title, question, context, schema, workflow: this.workflow, run: this.id },
+      within: within === undefined ? undefined : durationToMs(within),
+    };
+    await this.ctx.runChild<Json, Json>(task, { asking }, { key });
+    await settled(ref, answer, signal);
+    // Through the engine, so that it is the same answer whenever this workflow starts over.
+    const taken = await this.ctx.runChild<Json, Json>(task, { take: ref }, { key: `${key}.said` });
+    return taken.said ? answer.parse(taken.said.answer) : null;
+  }
+
   /** Waits until somebody tells of this event, with `tell`, and gives what they said; null once `within` is
    * over. One that came since the workflow began counts, so an answer can be quicker than the question's
    * own step. Waiting for the same event again is for the next one. Put `flow.id` in its name where more than
@@ -482,6 +540,9 @@ export type Uses = {
     name: string,
     fn: (input: In, signal: AbortSignal) => Promise<Out> | Out,
   ): CodeTask<In, Out>;
+  /** A question for a person, answered in this type. `opens` is where they look into it, such as `inT3(...)`;
+   * the `ask` of the settings unless said. */
+  ask<T>(name: string, options: { answer: z.ZodType<T>; opens?: Opens }): AskTask<T>;
 };
 
 /** A time it starts by itself. */
@@ -595,6 +656,22 @@ export function bind(hatchet: Hatchet, workflows: Workflow[]) {
         codes.set(whole, task);
         return { task };
       },
+      ask: (step, { answer, opens }) => {
+        const whole = `${name}-${step}`;
+        if (codes.has(whole)) throw new Error(`${name} has two steps called ${step}.`);
+        const task = hatchet.task<Json, Json>({
+          name: whole,
+          executionTimeout: config().steps.codeTime as Duration,
+          scheduleTimeout: config().steps.queue as Duration,
+          retries: config().steps.codeRetries,
+          fn: async ({ asking, take }: { asking?: Asking; take?: string }) => {
+            if (asking) await putQuestion(asking, opens ?? usually());
+            return { said: take ? takenAnswer(take) : null };
+          },
+        });
+        codes.set(whole, task);
+        return { task, name: step, answer };
+      },
     });
     flows.set(
       name,
@@ -610,7 +687,9 @@ export function bind(hatchet: Hatchet, workflows: Workflow[]) {
             ? (startsOn.schedules?.find((s) => cronOf(s) === cron)?.input ?? {})
             : input;
           const began = () => beganAt(hatchet, ctx.workflowRunId());
-          return run(given, new Flow(ctx, name, "", { dollars: 0 }, began));
+          const over = new AbortController();
+          const flow = new Flow(ctx, name, "", { dollars: 0 }, began, new Map(), over);
+          return run(given, flow).finally(() => over.abort(new Error("The workflow is over.")));
         },
       }),
     );

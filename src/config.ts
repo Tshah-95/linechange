@@ -68,6 +68,9 @@ export type Config = {
   /** Over every workflow together; `eachWorkflow` is for any one of them, and `workflows` for those named,
    * where what is not said is as in `eachWorkflow`. */
   limits: Limit & { eachWorkflow: Limit; workflows: Record<string, Limit> };
+  /** What is opened when a workflow asks a person something, unless the question says its own: a thread of T3
+   * Code. Without it a question is only in the list of `linechange questions`. */
+  ask: { t3?: { project: string; provider?: string; model?: string } };
   /** What a step gets that does not say otherwise. */
   steps: {
     /** Tries after a failure. An agent goes on from its last action. */
@@ -124,6 +127,7 @@ const usual = (): Config => ({
   state: join(ourHome(), "state"),
   logins: { claude: [home(".claude")], codex: [home(".codex")], atOnce: 15, spread: "even" },
   limits: { eachWorkflow: {}, workflows: {} },
+  ask: {},
   steps: {
     retries: 3,
     starts: 6,

@@ -1,7 +1,7 @@
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { config, runsFolder, stepsFolder } from "./config.js";
-import { cleaningIsDue, runsAtWork } from "./ledger.js";
+import { cleaningIsDue, db, runsAtWork } from "./ledger.js";
 import { codexSessions } from "./logins.js";
 import { isPaused } from "./paused.js";
 
@@ -90,6 +90,8 @@ export async function clean(days: number): Promise<number> {
     }
   };
   await conversations(codexSessions());
+  // One whose workflow still waits says so each minute.
+  db().prepare("delete from asks where at < ? and seen < ?").run(before, before);
   return deleted;
 }
 

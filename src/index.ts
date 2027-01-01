@@ -1,5 +1,14 @@
 export type { Access, Agent } from "./agent.js";
 export { defineAgent } from "./agent.js";
+export {
+  answerQuestion,
+  inT3,
+  type Opens,
+  opening,
+  openQuestions,
+  type Question,
+  type T3,
+} from "./ask.js";
 export { check } from "./check.js";
 export {
   type Amount,

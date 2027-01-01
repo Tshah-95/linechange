@@ -34,6 +34,9 @@ spread = "even"                     # or "turns", or "fill"
 claude = "claude-opus-5-6"
 codex = "gpt-6.2-sol"
 
+[ask.t3]                            # where a workflow's questions open, unless one says its own
+project = "~/code/shop"             # a project of T3 Code; provider and model as T3 has them, if said
+
 [steps]                             # where an agent or a workflow does not say its own
 retries = 3                         # tries after a failure
 starts = 6                          # how often one run is picked up, when its workers keep dying

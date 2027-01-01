@@ -63,7 +63,8 @@ export const outlineDocuments = defineWorkflow({
 | `check` on a step | Looks at the work and returns a line for each thing that is wrong. Those go back to the same agent, which still remembers its work, for up to `rounds` rounds |
 | `flow.mend(task, run, { input, check })` | The same check for work done earlier |
 | `flow.code(task, input)` | Runs a code step |
-| `flow.waitFor(event, { within?, type? })` | Waits for an event, such as a person's answer ([below](#wait-for-a-person-or-an-event)) |
+| `uses.ask(name, { answer, opens? })`, `flow.ask(ask, { question, context?, title?, within? })` | Asks a person, and gives their typed answer ([below](#ask-a-person)) |
+| `flow.waitFor(event, { within?, type? })` | Waits for an event ([below](#wait-for-an-event)) |
 | `flow.sleep("2h")` | Waits for a time |
 | `flow.dollars` | What its agents have cost so far, at list price |
 
@@ -102,33 +103,68 @@ await work(hatchet, [nightly], { name: "nightly" });
 - **The machine must be awake** for both the engine and a worker. Tell the person so if it is a laptop.
 - **To take a schedule away,** remove it from `startsOn` and restart the worker. Do this before you delete the workflow's code: the engine keeps the schedule of a workflow it no longer hears of.
 
-## Wait for a person or an event
+## Ask a person
 
-An agent can end its step with a question. The workflow then waits, for days if need be and with no agent running, and the same agent goes on with the answer:
+A workflow can stop at a question and go on with a typed answer. Something can be opened for the question, so that the person can look into it for as long as they like before they answer:
 
 ```ts
-const draft = await flow.step(write, { input });
-// Show draft.output to the person, with flow.id.
-const said = await flow.waitFor(`approve:${flow.id}`, {
-  type: z.object({ ok: z.boolean(), note: z.string() }),
+import { inT3 } from "linechange";
+
+build: (uses) => {
+  const review = uses.ask("review", {
+    answer: z.object({
+      next: z.enum(["go", "again", "stop"]),
+      files: z.array(z.string()).describe("With `again`: the files to do over"),
+      note: z.string().describe("What the writers should know, in the person's words"),
+    }),
+    opens: inT3({ project: "/home/me/code/shop" }),
+  });
+  return async ({ files }, flow) => {
+    const { done } = await flow.fanOut(write, files.map((file) => ({ input: { file } })));
+    const said = await flow.ask(review, {
+      title: "Outlines of the docs",
+      question: "Are these outlines good enough to publish?",
+      context: `Every outline and the folder of the agent that wrote it:\n${list(done)}`,
+      within: "72h",
+    });
+    if (!said || said.next === "stop") return { published: false };
+    // ...
+  };
+}
+```
+
+- **With `inT3`** the question opens a thread in T3 Code, with the context and how to answer. The person talks it over with the agent there. It can read anything, and start other work for them. When they have decided, it fills in the answer for them and their words are kept beside it. Questions of one run share a thread. T3 Code has to run on this machine, with its `t3` command.
+- **The answer can say where to go on.** The workflow continues at the question, and your code reads the answer. So put in its type what a person may want: which steps to do over, what to fetch, a note to pass on.
+- **Put into `context` all that someone new needs:** what was done, the numbers, what is not clear, and the paths of everything. The agent in the thread knows only that.
+- **`opens` is any function.** It gets the question, and can show a notification or send a message. What it returns is kept, and given to the run's next question as `before`. If it fails, the question is still in the list.
+- **Without `opens`** the settings decide (`[ask.t3]`), and otherwise it is only in the list: `npx linechange questions`, then `npx linechange answer <question> '<json>'`. Run both in the project's folder.
+- **An answer that does not fit its type** is refused with what is wrong, and the question stays open.
+- **`null`** means that `within` was over. Without `within` it waits as long as the workflow may take, which is a week unless the workflow's own `within` or `workflow_time` in the settings says more.
+- **To go on meanwhile,** leave out the `await`, and wait for the answer where it is needed.
+- The answer has to be given on the machine where the worker runs. Ask in the workflow itself, not inside a `check`.
+
+## Wait for an event
+
+`waitFor` waits for something a program tells, for days if need be and with no agent running:
+
+```ts
+const paid = await flow.waitFor(`paid:${flow.id}`, {
+  type: z.object({ amount: z.number() }),
   within: "48h",
 });
-if (!said) return { late: true };
-const final = await flow.step(write, {
-  input,
-  resume: { run: draft, say: `The person said: ${said.note}` },
-});
 ```
 
-Whoever has the answer sends it, with the `id` that `start` gave:
+Whoever knows of it sends it, with the `id` that `start` gave:
 
 ```ts
-await tell(hatchet, `approve:${id}`, { ok: true, note: "Shorter" });
+await tell(hatchet, `paid:${id}`, { amount: 20 });
 ```
 
-- It gives `null` once `within` is over. Without `within` it waits as long as the workflow may take, which is a week unless the workflow's own `within` or `workflow_time` in the settings says more.
-- An answer sent before the wait began still counts. Waiting for the same event again waits for a new one.
+- It gives `null` once `within` is over, and waits as long as a question does without it.
+- One sent before the wait began still counts. Waiting for the same event again waits for a new one.
 - Wait in the workflow itself, not inside a `check`.
+
+An agent that finished can go on with what came, and still remembers its work: `flow.step(write, { input, resume: { run: draft, say: "..." } })`.
 
 ## Three rules
 

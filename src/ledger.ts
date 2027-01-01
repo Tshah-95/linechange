@@ -31,6 +31,7 @@ create table if not exists used (run text not null, workflow text not null, prov
 create index if not exists used_at on used (at);
 create index if not exists used_run on used (run);
 create table if not exists held (what text primary key, at real not null) strict;
+create table if not exists asks (ref text primary key, at real not null, seen real not null, until real, state text not null, workflow text not null, run text not null, title text not null, question text not null, context text not null, schema text not null, answer text, said text, wrong text, opened text) strict;
 create table if not exists cleaned (n integer primary key check (n = 1), at real not null) strict;
 `;
 

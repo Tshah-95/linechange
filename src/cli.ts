@@ -12,6 +12,7 @@ import {
   programOf,
   usualFolder,
 } from "./accounts.js";
+import { answerQuestion, openQuestions } from "./ask.js";
 import { check } from "./check.js";
 import { runsKept, runsPaused } from "./clean.js";
 import { config, configure, machineFile, type Provider, rereadMachine } from "./config.js";
@@ -44,6 +45,8 @@ const HELP = `linechange: Claude and Codex agents on your own subscriptions
   linechange pause [name]             Stop agents where they are: one by its run, a workflow by its name or its
                                       run, or everything. They use no memory until they are played
   linechange play [name]              Let what was paused under that name go on, or everything
+  linechange questions                What workflows ask you, and the shape of each answer
+  linechange answer <question> <json> Answer one, and its workflow goes on
 
 setup
   --yes                Install what is missing without asking
@@ -53,8 +56,12 @@ setup
 login
   --device             Codex: sign in with a code, for a machine without a browser
   --again              Sign in once more, also where it is signed in
-doctor, runs
+doctor, runs, questions
   --json
+answer
+  --file <file>        The answer from a file instead
+  --said <words>       Your own words, where an agent fills in the answer for you
+  --state <folder>     The state folder of the project that asks, where that is another
 check
   --login <name>       Keep to one login
 
@@ -469,6 +476,47 @@ function playThem(what?: string): number {
   return 0;
 }
 
+// --- Questions
+
+function questions(json: boolean): number {
+  const all = openQuestions();
+  if (json) {
+    say(JSON.stringify(all));
+    return 0;
+  }
+  if (!all.length) say("No workflow asks anything.");
+  for (const q of all) {
+    say(`${bold(q.ref)}  ${q.title === q.question ? "" : q.title}`);
+    say(`  ${q.question}`);
+    if (q.context) say(dim(`  ${q.context.split("\n")[0]?.slice(0, 160)}`));
+    say(
+      dim(
+        `  ${q.workflow}, since ${new Date(q.since).toLocaleString()}${q.heard ? "" : "; no worker is up to hear the answer now, and it is kept"}`,
+      ),
+    );
+    say(dim(`  ${US} answer ${q.ref} '<json>' of this shape: ${JSON.stringify(q.schema)}`));
+  }
+  return 0;
+}
+async function answer(ref?: string, text?: string, file?: string, said?: string): Promise<number> {
+  const given = file ? readFileSync(fromHome(file), "utf8") : text;
+  if (!ref || given === undefined)
+    throw new Wrong(`Say which question, and the answer: ${US} answer <question> '<json>'`);
+  let json: unknown;
+  try {
+    json = JSON.parse(given);
+  } catch (error) {
+    throw new Wrong(`The answer is not JSON: ${(error as Error).message}`);
+  }
+  const went = await answerQuestion(ref, json, said);
+  say(
+    went === "taken"
+      ? `${good}  Answered. The workflow goes on.`
+      : `${maybe}  Answered, and kept. The workflow goes on when a worker takes it up.`,
+  );
+  return 0;
+}
+
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -478,6 +526,7 @@ async function main(): Promise<number> {
       ...{ "no-check": { type: "boolean" }, "no-sandbox": { type: "boolean" } },
       ...{ device: { type: "boolean" } },
       ...{ again: { type: "boolean" }, login: { type: "string" } },
+      ...{ file: { type: "string" }, said: { type: "string" }, state: { type: "string" } },
     },
   });
   const [command, ...rest] = positionals;
@@ -487,6 +536,7 @@ async function main(): Promise<number> {
   }
   const project = ourProject();
   if (project) configure(project);
+  if (values.state) configure({ state: resolve(fromHome(values.state)) });
   switch (command) {
     case "setup":
       return setup(values);
@@ -500,6 +550,10 @@ async function main(): Promise<number> {
       return pauseThem(rest[0]);
     case "play":
       return playThem(rest[0]);
+    case "questions":
+      return questions(!!values.json);
+    case "answer":
+      return answer(rest[0], rest[1], values.file, values.said);
     case "check": {
       const on = rest[0]
         ? [provider(rest[0])]
