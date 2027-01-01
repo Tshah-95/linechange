@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
-    <img src="docs/banner-light.svg" alt="linechange: fresh logins, same play" width="100%">
+    <img src="docs/banner-light.svg" alt="linechange: reliable workflows for your subs" width="100%">
   </picture>
 </p>
 
