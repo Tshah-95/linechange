@@ -1,0 +1,214 @@
+import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { rulesFor } from "../src/access.js";
+import { defineAgent } from "../src/agent.js";
+import { around, profile } from "../src/codex.js";
+import { config } from "../src/config.js";
+import { once } from "../src/hatchet.js";
+import { claudeCalls, codexCalls, PRICES, priceOf, rateOf } from "../src/price.js";
+import { family, parse, parseStat } from "../src/processes.js";
+import { outputSchema } from "../src/schema.js";
+
+// What costs nothing to check. Whether an agent is really held to its folders is proven on a
+// machine, with both providers, by `check`.
+
+const agent = (output: z.ZodType) =>
+  defineAgent({
+    name: "one",
+    description: "",
+    instructions: "",
+    input: z.object({}),
+    output,
+    prompt: () => "",
+    grade: "fast",
+    effort: "low",
+    limits: { minutes: 1 },
+  });
+
+describe("an agent's answer", () => {
+  it("takes a type both providers accept", () => {
+    const type = z.object({ verdict: z.enum(["done", "again"]), why: z.string().nullable() });
+    expect(outputSchema(type, "one")).toMatchObject({
+      additionalProperties: false,
+      required: ["verdict", "why"],
+    });
+  });
+
+  it("is refused when it is written, not on the first run", () => {
+    expect(() =>
+      agent(z.object({ list: z.array(z.object({ why: z.string().optional() })) })),
+    ).toThrow(/why is optional/);
+    expect(() => agent(z.object({ by: z.record(z.string(), z.string()) }))).toThrow(/record/);
+    expect(() => agent(z.string())).toThrow(/object/);
+  });
+});
+
+describe("what an agent may touch", () => {
+  const root = mkdtempSync(join(tmpdir(), "agents-"));
+  const [work, shelf] = ["work", "shelf"].map((name) => {
+    mkdirSync(join(root, name));
+    return join(root, name);
+  }) as [string, string];
+
+  it("names everything around what is closed, and nothing in it", () => {
+    const root = mkdtempSync(join(tmpdir(), "around-"));
+    for (const path of ["home/me/.ssh", "home/you", "usr/bin"])
+      mkdirSync(join(root, path), { recursive: true });
+    const open = around(root, [join(root, "home/me")]).map((p) => p.slice(root.length));
+    expect(open.sort()).toEqual(["/home/you", "/usr"]);
+  });
+
+  it("closes the home folder and opens only what is named", () => {
+    const rules = rulesFor({ read: [shelf] }, work);
+    expect(rules.closed).toContain(homedir());
+    expect(rules.read).toContain(shelf);
+    expect(rules.write.some((p) => p.endsWith("/shelf"))).toBe(false);
+  });
+
+  it("names a linked folder by both its paths", () => {
+    const link = join(root, "link");
+    symlinkSync(shelf, link);
+    const { read } = rulesFor({ read: [link] }, work);
+    expect(read).toContain(link);
+    expect(read.some((p) => p.endsWith("/shelf"))).toBe(true);
+  });
+
+  it("fails on a folder that is not there", () => {
+    expect(() => rulesFor({ read: [join(root, "typo")] }, work)).toThrow(/not there/);
+  });
+
+  it("keeps .env files from Codex, and denies last", () => {
+    const text = profile(rulesFor({ read: [shelf], deny: [shelf] }, work));
+    expect(text).toContain(`"${shelf}"="deny"`);
+    expect(text).toContain(`"${shelf}/**/.env.*"="deny"`);
+  });
+});
+
+describe("a step handed out twice", () => {
+  const kept = mkdtempSync(join(tmpdir(), "steps-"));
+  const slow = (log: string[]) => (signal: AbortSignal) =>
+    new Promise<{ n: number }>((done, fail) => {
+      log.push("started");
+      const timer = setTimeout(() => done({ n: 1 }), 30);
+      signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        log.push("stopped");
+        fail(signal.reason);
+      });
+    });
+
+  it("runs its agent once, even if the first handing out is cancelled", async () => {
+    const log: string[] = [];
+    const first = new AbortController();
+    const a = once("a", first.signal, slow(log), kept);
+    const b = once("a", new AbortController().signal, slow(log), kept);
+    first.abort(new Error("given away"));
+    expect(await Promise.all([a, b])).toEqual([{ n: 1 }, { n: 1 }]);
+    expect(await once("a", new AbortController().signal, slow(log), kept)).toEqual({ n: 1 });
+    expect(log).toEqual(["started"]);
+  });
+
+  it("stops its agent when nobody waits any more, and starts over after", async () => {
+    const log: string[] = [];
+    const only = new AbortController();
+    const a = once("b", only.signal, slow(log), kept);
+    only.abort(new Error("cancelled"));
+    await expect(a).rejects.toThrow("cancelled");
+    expect(await once("b", new AbortController().signal, slow(log), kept)).toEqual({ n: 1 });
+    expect(log).toEqual(["started", "stopped", "started"]);
+  });
+});
+
+describe("what a run costs", () => {
+  it("has a price for every model an agent may run on", () => {
+    for (const models of Object.values(config().models))
+      for (const model of Object.values(models)) expect(PRICES[model], model).toBeDefined();
+    // Without one a run would seem to cost nothing, and never reach its limit.
+    expect(() => rateOf("claude-new")).toThrow(/No price for claude-new/);
+  });
+
+  it("counts a Claude message once, however many lines it stands on", () => {
+    const line = (id: string, output: number) =>
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-12-31T09:00:00Z",
+        message: {
+          id,
+          model: "claude-opus-5-6",
+          usage: {
+            input_tokens: 1000,
+            cache_read_input_tokens: 100_000,
+            cache_creation_input_tokens: 10_000,
+            cache_creation: { ephemeral_1h_input_tokens: 10_000 },
+            output_tokens: output,
+          },
+        },
+      });
+    const calls = claudeCalls(
+      [line("a", 500), line("a", 500), '{"half'].join("\n"),
+      "claude-opus-5-6",
+    );
+    expect(calls).toHaveLength(1);
+    // $4 in, $0.20 cached, $8 written for an hour, $20 out, a million.
+    expect(priceOf(calls[0] as never)).toBeCloseTo(0.004 + 0.02 + 0.08 + 0.01, 6);
+  });
+
+  it("prices a Claude model under a name we do not know as the run's own", () => {
+    const line = (model: string) =>
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-12-31T09:00:00Z",
+        message: { id: model, model, usage: { input_tokens: 1000, output_tokens: 0 } },
+      });
+    const text = [line("claude-opus-5-6-20270101"), line("<synthetic>")].join("\n");
+    expect(claudeCalls(text, "claude-opus-5-6").map(priceOf)).toEqual([0.004]);
+  });
+
+  it("prices a long Codex call as long, and passes over a count said twice", () => {
+    const line = (input: number, total: number) =>
+      JSON.stringify({
+        timestamp: "2026-12-31T09:00:00Z",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: { total_tokens: total },
+            last_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: 1000 },
+          },
+        },
+      });
+    const text = [line(100_000, 101_000), line(100_000, 101_000), line(300_000, 402_000)].join(
+      "\n",
+    );
+    const calls = codexCalls(text, "gpt-6.2-sol");
+    expect(calls.map(priceOf).map((n) => +n.toFixed(4))).toEqual([0.21, 1.215]);
+  });
+});
+
+describe("a run's processes", () => {
+  const rows = parse(`  10     1 Thu Dec 31 04:00:00 2026
+  11    10 Thu Dec 31 04:00:01 2026
+  12    11 Thu Dec  3 04:00:02 2026
+  20     1 Thu Dec 31 04:00:03 2026
+`);
+  const began = "Thu Dec 31 04:00:00 2026";
+
+  it("are the ones it is known by and all they started", () => {
+    expect(
+      family(rows, [{ pid: 10, began }])
+        .map((p) => p.pid)
+        .sort(),
+    ).toEqual([10, 11, 12]);
+  });
+
+  it("are not another's that was given the same number since", () => {
+    expect(family(rows, [{ pid: 10, began: "Wed Dec 30 01:00:00 2026" }])).toEqual([]);
+  });
+
+  it("are told on Linux by the tick they started in, whatever their program is called", () => {
+    const stat = "4242 (a (b) c) S 17 4242 4242 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 98765 0 0";
+    expect(parseStat(stat)).toEqual({ pid: 4242, parent: 17, began: "98765" });
+  });
+});

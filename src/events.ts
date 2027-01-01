@@ -1,0 +1,50 @@
+import type { Rules } from "./access.js";
+import type { Effort } from "./config.js";
+import type { Login } from "./logins.js";
+
+/** What happened in a run, said the same way for both providers. */
+export type AgentEvent =
+  | { type: "says" | "thinks"; text: string }
+  | { type: "uses"; id: string; tool: string; input: unknown }
+  | { type: "gets"; id: string; ok: boolean; output: string }
+  /** Ours: the run went on after a stop, or on another login. */
+  | { type: "goes on"; why: string };
+
+/** What a provider is given: an agent's settings, worked out for one run. */
+export type Job = {
+  instructions: string;
+  prompt: string;
+  schema: Record<string, unknown>;
+  model: string;
+  effort: Effort;
+  login: Login;
+  /** The run's own folder. */
+  folder: string;
+  cwd: string;
+  rules: Rules;
+  computer: boolean;
+  network: boolean;
+  web: boolean;
+  tools: { url: string; names: string[] } | null;
+  /** A conversation to go on with, instead of a new one. */
+  session?: string;
+  signal: AbortSignal;
+  onEvent: (event: AgentEvent) => void;
+  /** Told as soon as they are known: a run that dies is picked up by them. */
+  onSession: (session: string) => void;
+  onProcess: (pid: number | undefined) => void;
+};
+
+export type Answer = {
+  session: string;
+  output: unknown;
+};
+
+/** The settings a command may see. Everything else in our environment (keys, tokens) stays here. */
+export function plainEnv(folder: string): Record<string, string> {
+  // zsh keeps the text of a here-document in a file of its own, under /tmp unless told where.
+  const env: Record<string, string> = { TMPDIR: folder, TMPPREFIX: `${folder}/.zsh` };
+  for (const name of ["PATH", "HOME", "USER", "LOGNAME", "LANG", "SHELL"])
+    if (process.env[name]) env[name] = process.env[name] as string;
+  return env;
+}

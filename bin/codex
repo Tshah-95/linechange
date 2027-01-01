@@ -1,0 +1,5 @@
+#!/bin/sh
+# The Codex the SDK would run, after writing down its process id: the SDK does not say it, and an agent
+# whose worker has died is found and stopped by it (src/processes.ts).
+echo $$ > "$LINECHANGE_PID"
+exec "$LINECHANGE_CODEX" "$@"

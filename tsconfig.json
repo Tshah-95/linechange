@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "types": ["node", "bun"],
+    "paths": {
+      "linechange": ["./src/index.ts"],
+      "linechange/hatchet": ["./src/hatchet.ts"]
+    }
+  },
+  "include": ["src", "test", "examples"]
+}
