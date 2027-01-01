@@ -199,6 +199,13 @@ export function config(): Config {
   now = now ? look(now) : build();
   return now;
 }
+/** Takes up the machine's file as it is now, also where it was not there before. */
+export function rereadMachine() {
+  const at = given.findIndex((one) => one.file === machineFile());
+  if (at >= 0) given.splice(at, 1);
+  begun = false;
+  now = build();
+}
 /** Called before anything runs, with a TOML file or the settings themselves. What is not given stays as
  * it is, down to the single number. */
 export function configure(settings: string | Settings): Config {

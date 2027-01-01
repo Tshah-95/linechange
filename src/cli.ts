@@ -14,7 +14,7 @@ import {
   usualFolder,
 } from "./accounts.js";
 import { check } from "./check.js";
-import { config, configure, machineFile, type Provider } from "./config.js";
+import { config, configure, machineFile, type Provider, rereadMachine } from "./config.js";
 import { loginUse, restLogin } from "./ledger.js";
 import { loginsOf } from "./logins.js";
 import { addFolders, foldersIn, short } from "./machine.js";
@@ -234,6 +234,7 @@ function use(on: Provider, folders: string[], rows: Row[]) {
   const fresh = [...new Set(all)].filter((folder) => !known.has(real(folder)));
   if (fresh.length) {
     addFolders(machineFile(), on, fresh);
+    rereadMachine();
     say(`${good}  ${fresh.map(short).join(", ")} added to ${short(machineFile())}`);
   }
   const project = ourProject();

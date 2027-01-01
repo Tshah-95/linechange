@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { folderEnv, foldersHere } from "../src/accounts.js";
+import { config, configure, machineFile, rereadMachine } from "../src/config.js";
 import { addFolders, foldersIn, withFolders } from "../src/machine.js";
 import { commandTool, defineTool, serveTools } from "../src/tools.js";
 
@@ -25,6 +26,20 @@ describe("the machine's settings", () => {
     expect(foldersIn(file, "claude")).toEqual([join(home, ".claude"), join(home, ".claude-work")]);
     expect(foldersIn(file, "codex")).toEqual([join(home, ".codex")]);
     expect(readFileSync(file, "utf8")).toContain('claude = ["~/.claude", "~/.claude-work"]');
+  });
+
+  it("hold as soon as they are written, and under a project's own", () => {
+    vi.stubEnv("LINECHANGE_HOME", join(home, "ours"));
+    configure({ limits: { atOnce: 7 } });
+    for (const name of [".claude-work", ".claude-home"]) {
+      addFolders(machineFile(), "claude", [join(home, name)]);
+      rereadMachine();
+    }
+    expect(config().logins.claude).toEqual([
+      join(home, ".claude-work"),
+      join(home, ".claude-home"),
+    ]);
+    expect(config().limits.atOnce).toBe(7);
   });
 
   it("keep everything else in the file, however it is written", () => {
