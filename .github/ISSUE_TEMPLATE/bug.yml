@@ -1,5 +1,5 @@
 name: Something isn't working
-description: A run failed, a login was missed, or an agent could do something it shouldn't
+description: A run failed, or a login was missed
 labels: [bug]
 body:
   - type: markdown

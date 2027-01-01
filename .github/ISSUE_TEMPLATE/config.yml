@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: An agent reached something it shouldn't, or a key leaked
+    url: https://github.com/Tshah-95/linechange/security/advisories/new
+    about: Report it privately, not in a public issue
