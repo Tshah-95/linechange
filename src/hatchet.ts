@@ -6,8 +6,10 @@ import {
   type Duration,
   HatchetClient,
   NonRetryableError,
+  Or,
   Priority,
 } from "@hatchet-dev/typescript-sdk/v1/index.js";
+import { z } from "zod";
 import type { Agent } from "./agent.js";
 import { config, type Effort, type Grade, type Provider, stepsFolder } from "./config.js";
 import { type About, limitOf, mayBegin, turnOf } from "./ledger.js";
@@ -205,6 +207,18 @@ export async function unfinished(hatchet: Hatchet, workflow: string): Promise<nu
   return rows.length;
 }
 
+/** When a workflow was asked for. The engine can take a moment to show one that is new. */
+async function beganAt(hatchet: Hatchet, id: string): Promise<Date> {
+  for (let left = 20; ; left--)
+    try {
+      const { run } = await hatchet.runs.get(id);
+      return new Date(run.createdAt ?? run.metadata.createdAt);
+    } catch (error) {
+      if (!left) throw error;
+      await new Promise((done) => setTimeout(done, 500));
+    }
+}
+
 /** What the engine counts a step by, and how many it lets through at once. They go with each step, so a
  * limit that is changed holds from the next step on, with no worker started again. */
 type Counted = {
@@ -297,6 +311,10 @@ export class Flow {
     private readonly workflow: string,
     private readonly prefix = "",
     private readonly spent = { dollars: 0 },
+    /** When this workflow began, as the engine has it. */
+    private readonly began: () => Promise<Date> = async () => new Date(0),
+    /** For each event that was waited for, when that was over. */
+    private readonly heard = new Map<string, Date>(),
   ) {}
   readonly #key = () => `${this.prefix}${this.#asked++}`;
 
@@ -376,7 +394,7 @@ export class Flow {
     for (let rounds = 1; ; rounds++) {
       const wrong = await check(
         run,
-        new Flow(this.ctx, this.workflow, `${key}.${rounds}.`, this.spent),
+        new Flow(this.ctx, this.workflow, `${key}.${rounds}.`, this.spent, this.began, this.heard),
       );
       if (!wrong.length || rounds >= most) return { ...run, dollars, wrong, rounds };
       run = await this.#agent(`${key}.${rounds}`, task, {
@@ -414,6 +432,29 @@ export class Flow {
     return this.ctx.runChild<Json, Json>(task, input, { key: this.#key() }) as Promise<Out>;
   }
 
+  /** Waits until somebody tells of this event, with `tell`, and gives what they said; null once `within` is
+   * over. One that came since the workflow began counts, so an answer can be quicker than the question's
+   * own step. Waiting for the same event again is for the next one. Put `flow.id` in its name where more than
+   * one workflow may wait. */
+  async waitFor<T = Json>(
+    event: string,
+    options: { within?: Duration; type?: z.ZodType<T> } = {},
+  ): Promise<T | null> {
+    const { within, type } = options;
+    const since = this.heard.get(event) ?? (await this.began());
+    const comes = { eventKey: event, scope: event, considerEventsSince: since.toISOString() };
+    const got = await this.ctx.waitFor(within ? Or(comes, { sleepFor: within }) : comes, event);
+    this.heard.set(event, await this.ctx.now());
+    const said = (got.CREATE?.[event] as Json[] | undefined)?.[0];
+    if (said === undefined) return null;
+    const fits = type?.safeParse(said);
+    if (fits && !fits.success)
+      throw new NonRetryableError(
+        `${event} came with something else: ${z.prettifyError(fits.error)}`,
+      );
+    return fits ? fits.data : said;
+  }
+
   async sleep(time: Duration): Promise<void> {
     await this.ctx.sleepFor(time);
   }
@@ -429,22 +470,92 @@ export type Uses = {
   ): CodeTask<In, Out>;
 };
 
+/** A time it starts by itself. */
+export type Scheduled<In> = {
+  /** Minute, hour, day, month and day of the week: "0 7 * * 1-5" is seven on weekdays. */
+  cron: string;
+  /** Whose clock that is, such as "America/New_York"; UTC unless said. */
+  timeZone?: string;
+} & (object extends In ? { input?: In } : { input: In });
+export type StartsOn<In> = {
+  /** Events by name. What comes with one is the workflow's input. */
+  events?: string[];
+  schedules?: Scheduled<In>[];
+  /** Start one of a schedule also while its last is still going. It is left out unless this is set. */
+  overlap?: boolean;
+};
+
+const BY_CRON = "hatchet__cron_expression";
+const cronOf = ({ cron, timeZone }: Scheduled<Json>) =>
+  timeZone ? `CRON_TZ=${timeZone} ${cron}` : cron;
+/** What the engine is told of when a workflow starts by itself. */
+function startsOf(name: string, { events, schedules = [], overlap }: StartsOn<Json>) {
+  const crons = schedules.map(cronOf);
+  if (new Set(crons).size !== crons.length)
+    throw new Error(`${name} has two schedules at the same times, which cannot be told apart.`);
+  for (const { timeZone } of schedules)
+    try {
+      new Intl.DateTimeFormat("en", { timeZone });
+    } catch {
+      throw new Error(`${name} is on the clock of ${timeZone}, which is no time zone.`);
+    }
+  const scheduled = `has(additional_metadata.${BY_CRON})`;
+  return {
+    ...(events?.length ? { onEvents: events } : {}),
+    ...(crons.length ? { onCrons: crons } : {}),
+    // Each schedule is counted by itself, and what a person or an event starts is not counted.
+    ...(crons.length && !overlap
+      ? {
+          concurrency: {
+            expression: `${scheduled} ? 'at ' + string(additional_metadata.${BY_CRON}) : 'other'`,
+            maxRuns: `${scheduled} ? 1 : ${NONE}`,
+            limitStrategy: ConcurrencyLimitStrategy.CANCEL_NEWEST,
+          },
+        }
+      : {}),
+  };
+}
+
 export type Workflow<In = Json, Out = Json> = {
   name: string;
   description: string;
-  /** How long it may take in all; `steps.workflowTime` in the config unless said. */
+  /** How long it may take in all, with what it waits; `steps.workflowTime` in the config unless said. */
   within?: Duration;
+  /** What starts it beside `start`. */
+  startsOn?: StartsOn<In>;
   /** Names what it uses, and gives the code that uses it. */
   build: (uses: Uses) => (input: In, flow: Flow) => Promise<Out>;
 };
 export const defineWorkflow = <In, Out>(workflow: Workflow<In, Out>) => workflow;
+
+/** One agent as a workflow of its own, so that it can run on a schedule or an event. It gives back the run,
+ * with its answer in `output`. */
+export const agentWorkflow = <In, Out>(
+  agent: Agent<In, Out>,
+  options: Pick<Workflow<In>, "startsOn" | "within"> & {
+    /** The agent's own name unless said. */
+    name?: string;
+    on?: Provider;
+    grade?: Grade;
+    effort?: Effort;
+  } = {},
+): Workflow<In, StepRun<Out>> => {
+  const { name = agent.name, startsOn, within, ...chosen } = options;
+  return {
+    ...{ name, description: agent.description, startsOn, within },
+    build: (uses) => {
+      const task = uses.agent(agent);
+      return (input, flow) => flow.step(task, { ...chosen, input });
+    },
+  };
+};
 
 /** Workflows as Hatchet knows them. An agent that several use is one task. */
 export function bind(hatchet: Hatchet, workflows: Workflow[]) {
   const agents = new Map<string, { agent: Agent<Json, Json>; options: string; task: Json }>();
   const codes = new Map<string, Json>();
   const flows = new Map<string, Json>();
-  for (const { name, description, within, build } of workflows) {
+  for (const { name, description, within, startsOn = {}, build } of workflows) {
     if (flows.has(name)) throw new Error(`Two workflows are called ${name}.`);
     const run = build({
       agent: (agent, options = {}) => {
@@ -477,7 +588,16 @@ export function bind(hatchet: Hatchet, workflows: Workflow[]) {
         name,
         description,
         executionTimeout: within ?? (config().steps.workflowTime as Duration),
-        fn: (input: Json, ctx) => run(input, new Flow(ctx, name)),
+        ...startsOf(name, startsOn),
+        fn: (input: Json, ctx) => {
+          // A schedule brings no input. The engine says which it was.
+          const cron = startsOn.schedules && ctx.additionalMetadata()[BY_CRON];
+          const given = cron
+            ? (startsOn.schedules?.find((s) => cronOf(s) === cron)?.input ?? {})
+            : input;
+          const began = () => beganAt(hatchet, ctx.workflowRunId());
+          return run(given, new Flow(ctx, name, "", { dollars: 0 }, began));
+        },
       }),
     );
   }
@@ -492,6 +612,12 @@ export async function start<In, Out>(hatchet: Hatchet, workflow: Workflow<In, Ou
     id: (await started.getWorkflowRunId()) as string,
     answer: () => started.output as Promise<Out>,
   };
+}
+
+/** Tells of an event. It starts the workflows that start on it, and goes to those that wait for it. */
+export async function tell(hatchet: Hatchet, event: string, said: object = {}) {
+  // A wait finds what came before it began only by the scope.
+  await hatchet.events.push(event, said, { scope: event });
 }
 
 export type Takes = "code" | "agents" | "all";

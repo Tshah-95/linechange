@@ -47,7 +47,7 @@ Then run it on something small, read its answer, and check that answer against t
 
 | The person wants | Read |
 | --- | --- |
-| Many agents at once, one checking another, work that survives a restart | [references/workflows.md](references/workflows.md) |
+| Many agents at once, one checking another, work that survives a restart, an agent on a schedule or an event, waiting for a person | [references/workflows.md](references/workflows.md) |
 | To run on Windows | [references/windows.md](references/windows.md) |
 | Limits per hour or day, more agents per login, other models | [references/settings.md](references/settings.md) |
 

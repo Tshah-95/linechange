@@ -63,9 +63,68 @@ export const outlineDocuments = defineWorkflow({
 | `check` on a step | Looks at the work and returns a line for each thing that is wrong. Those go back to the same agent, which still remembers its work, for up to `rounds` rounds |
 | `flow.mend(task, run, { input, check })` | The same check for work done earlier |
 | `flow.code(task, input)` | Runs a code step |
+| `flow.waitFor(event, { within?, type? })` | Waits for an event, such as a person's answer ([below](#wait-for-a-person-or-an-event)) |
+| `flow.sleep("2h")` | Waits for a time |
 | `flow.dollars` | What its agents have cost so far, at list price |
 
 A step that used up its rounds still returns. What is left is in its `wrong`, so look at it.
+
+## Start by itself
+
+`startsOn` starts a workflow on a schedule or an event, as well as by `start`:
+
+```ts
+defineWorkflow({
+  name: "morning-report",
+  startsOn: {
+    schedules: [{ cron: "0 7 * * 1-5", timeZone: "America/New_York", input: { team: "sales" } }],
+    events: ["file:added"],
+  },
+  // ...
+});
+```
+
+For one agent, no workflow has to be written:
+
+```ts
+import { agentWorkflow, work } from "linechange/hatchet";
+
+const nightly = agentWorkflow(reviewer, {
+  startsOn: { schedules: [{ cron: "0 2 * * *", timeZone: "America/New_York", input: { project } }] },
+});
+await work(hatchet, [nightly], { name: "nightly" });
+```
+
+- **An event** is sent with `await tell(hatchet, "file:added", { path })`. What it carries is the workflow's input. Anything on the machine with the engine's token can send one, so check what it carries before you trust it.
+- **The clock** is UTC unless `timeZone` is set.
+- **Still going:** a schedule's next run is left out (Hatchet shows it as cancelled) while its last one is still going. `overlap: true` starts it all the same. Runs started by hand or by an event are never left out.
+- **No worker is up:** the run waits for one. **The engine is down:** that time is passed over, and the next one counts.
+- **The machine must be awake** for both the engine and a worker. Tell the person so if it is a laptop.
+- **To take a schedule away,** remove it from `startsOn` and restart the worker. Do this before you delete the workflow's code: the engine keeps the schedule of a workflow it no longer hears of.
+
+## Wait for a person or an event
+
+An agent can end its step with a question. The workflow then waits, for days if need be and with no agent running, and the same agent goes on with the answer:
+
+```ts
+const draft = await flow.step(write, { input });
+// Show draft.output to the person, with flow.id.
+const said = await flow.waitFor(`approve:${flow.id}`, {
+  type: z.object({ ok: z.boolean(), note: z.string() }),
+  within: "48h",
+});
+if (!said) return { late: true };
+const final = await flow.step(write, {
+  input,
+  resume: { run: draft, say: `The person said: ${said.note}` },
+});
+```
+
+Whoever has the answer sends it: `await tell(hatchet, `approve:${id}`, { ok: true, note: "Shorter" })`, with the `id` that `start` gave.
+
+- It gives `null` once `within` is over. Without `within` it waits as long as the workflow may take, which is a week unless the workflow's own `within` or `workflow_time` in the settings says more.
+- An answer sent before the wait began still counts. Waiting for the same event again waits for a new one.
+- Wait in the workflow itself, not inside a `check`.
 
 ## Three rules
 

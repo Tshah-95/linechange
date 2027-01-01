@@ -59,7 +59,7 @@ run.dollars; // what it would have cost at list price
 - **Agents see only what you name.** The rest of your home folder, and every `.env` file, stays out of reach.
 - **Crashes don't lose work.** A run picks up from its last action, and no process is left behind.
 - **Limits in one file.** Set how many agents run at once, or how many agents or dollars an hour, a day or a week.
-- **Workflows, when you need them.** Run many agents at once, have one check another, and send work back with what is wrong. These run on [Hatchet](https://docs.hatchet.run).
+- **Workflows, when you need them.** Run many agents at once, have one check another, and send work back with what is wrong. Start them on a schedule or an event, and let one wait for your answer. These run on [Hatchet](https://docs.hatchet.run).
 
 ## More accounts
 

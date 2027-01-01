@@ -5,7 +5,13 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { defineAgent } from "../src/agent.js";
 import { configure } from "../src/config.js";
-import { bind, defineWorkflow, type Hatchet } from "../src/hatchet.js";
+import {
+  agentWorkflow,
+  bind,
+  defineWorkflow,
+  type Hatchet,
+  type StartsOn,
+} from "../src/hatchet.js";
 
 // The engine, as far as a workflow can tell: it gives back what a step answered under the same key.
 
@@ -205,5 +211,92 @@ describe("a step that is told to come later", () => {
     };
     expect(await flows.get("slow").fn({}, ctx)).toEqual({ n: 2 });
     expect(keys).toEqual(["0 undefined", "0~1 a"]);
+  });
+});
+
+describe("what starts a workflow by itself", () => {
+  const starts = (startsOn: StartsOn<{ n: number }>) =>
+    bind(engine, [agentWorkflow(writer, { startsOn })]).flows.get("writer") as Any;
+  const morning = { cron: "0 7 * * *", timeZone: "America/New_York", input: { n: 7 } };
+
+  it("is told to the engine, each schedule on its own clock and counted by itself", () => {
+    const task = starts({ events: ["file:added"], schedules: [morning] });
+    expect(task.onEvents).toEqual(["file:added"]);
+    expect(task.onCrons).toEqual(["CRON_TZ=America/New_York 0 7 * * *"]);
+    expect(task.concurrency.limitStrategy).toBeDefined();
+    expect(starts({ schedules: [morning], overlap: true }).concurrency).toBeUndefined();
+    expect(starts({ events: ["file:added"] }).concurrency).toBeUndefined();
+  });
+
+  it("gives a run of a schedule that schedule's input, and any other its own", async () => {
+    const task = starts({ schedules: [morning, { cron: "0 9 * * *", input: { n: 9 } }] });
+    const given = async (input: Any, cron?: string) => {
+      let asked: Any;
+      await task.fn(input, {
+        workflowRunId: () => "w1",
+        additionalMetadata: () => (cron ? { hatchet__cron_expression: cron } : {}),
+        runChild: async (_: Any, step: Any) => {
+          asked = step.input;
+          return { output: { n: 1 }, dollars: 0 };
+        },
+      });
+      return asked;
+    };
+    expect(await given(null, "CRON_TZ=America/New_York 0 7 * * *")).toEqual({ n: 7 });
+    expect(await given({}, "0 9 * * *")).toEqual({ n: 9 });
+    expect(await given({ n: 1 })).toEqual({ n: 1 });
+  });
+
+  it("is refused where two cannot be told apart, or a clock is nowhere", () => {
+    expect(() => starts({ schedules: [morning, morning] })).toThrow(/told apart/);
+    expect(() => starts({ schedules: [{ ...morning, timeZone: "New York" }] })).toThrow(
+      /no time zone/,
+    );
+  });
+});
+
+describe("a workflow that waits for an event", () => {
+  const waits = defineWorkflow({
+    name: "waits",
+    description: "",
+    build: () => async (_: object, flow) => {
+      const type = z.object({ ok: z.boolean() });
+      return [
+        await flow.waitFor("answer", { type }),
+        await flow.waitFor("answer", { type, within: "1h" }),
+      ];
+    },
+  });
+  const began = "2027-01-01T12:00:00.000Z";
+  const hatchet = {
+    ...(engine as Any),
+    runs: { get: async () => ({ run: { createdAt: began } }) },
+  } as Hatchet;
+  const runs = (answers: Any[]) => {
+    const asked: Any[] = [];
+    const { flows } = bind(hatchet, [waits]);
+    const out = flows.get("waits").fn(
+      {},
+      {
+        workflowRunId: () => "w1",
+        now: async () => new Date("2027-01-01T13:00:00Z"),
+        waitFor: async (conditions: Any) => {
+          asked.push(JSON.parse(JSON.stringify(conditions)));
+          return { CREATE: answers[asked.length - 1] };
+        },
+      },
+    );
+    return { out, asked };
+  };
+
+  it("hears what came since it began, then only what is new, and null when the time is over", async () => {
+    const { out, asked } = runs([{ answer: [{ ok: true }] }, { "sleep-1h": [{}] }]);
+    expect(await out).toEqual([{ ok: true }, null]);
+    expect(asked[0]).toMatchObject({ scope: "answer", considerEventsSince: began });
+    expect(JSON.stringify(asked[1])).toContain("2027-01-01T13:00:00.000Z");
+  });
+
+  it("does not go on with something else than it asked for", async () => {
+    await expect(runs([{ answer: [{ ok: "maybe" }] }]).out).rejects.toThrow(/something else/);
   });
 });
