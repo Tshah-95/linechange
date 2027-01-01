@@ -33,7 +33,7 @@ npx linechange login claude work     # another one, in ~/.claude-work
 npx linechange login codex
 ```
 
-Give them the exact commands to run in their own terminal, one for each account. For a second account, tell them to use a private browser window, or the browser may sign them in to the first one again. On a machine with no browser, `login codex --device` shows a code to enter on another device.
+Give them the exact commands to run in their own terminal, one for each account. For a second account, tell them to use a private browser window, or the browser may sign them in to the first one again. On a machine with no browser, `login claude` prints a link to open anywhere and then waits for the code that page gives, and `login codex --device` shows a code to enter on another device.
 
 When they say it is done, run `npx linechange setup --yes` again.
 

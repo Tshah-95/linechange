@@ -374,7 +374,11 @@ async function setup(options: { yes?: boolean; use?: string; "no-check"?: boolea
   if (left.length) {
     say(bold("Left for you"));
     for (const line of [...new Set(left)]) say(`  ${line}`);
-    say(dim(`  then: ${US} setup`));
+    if (left.some((line) => line.startsWith(`${US} login`)))
+      say(
+        dim(`  For a second account, give it a name: ${US} login ${signedIn[0] ?? "claude"} work`),
+      );
+    say(dim(`  Then: ${US} setup`));
   } else if (proven) say(`${good}  Ready.`);
   return left.length || !proven ? 1 : 0;
 }
