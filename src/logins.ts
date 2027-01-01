@@ -139,7 +139,7 @@ export function nextLogin(
     if (!resting.length)
       throw new NoLogin(
         all.length
-          ? `Every ${provider} login here is signed out (${all.map((l) => l.name).join(", ")}). \`npx linechange doctor\` says how to sign in.`
+          ? `Nobody is signed in to ${provider} here (${all.map((l) => l.name).join(", ")}). \`npx linechange doctor\` says how to sign in.`
           : `There is no ${provider} login here${loginsOf(provider).length ? " that it may use" : ""}. Sign in with \`npx linechange login ${provider}\`.`,
       );
     const until = Math.min(...resting.map((l) => desk.rest(l.path)?.until ?? 0));

@@ -80,8 +80,8 @@ Each account has its own folder, signed in by Claude's or Codex's own program. F
 
 ## Where it stands
 
-It has run over 350 real agents on macOS, more than half of them on Codex. On Linux, setup is tested in clean containers. API keys have been tried only against a stand-in server. [Windows](docs/WINDOWS.md) isn't supported yet.
+It has run over 350 real agents on macOS, more than half of them on Codex. On Linux, setup is tested in clean containers, but no real agent has run there yet. API keys have been tried only against a stand-in server. [Windows](docs/WINDOWS.md) isn't supported yet.
 
-Found a problem? [Open an issue](https://github.com/Tshah-95/linechange/issues) with what `npx linechange doctor` says.
+Found a problem? [Open an issue](https://github.com/Tshah-95/linechange/issues/new/choose). Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [MIT](LICENSE)
