@@ -33,6 +33,8 @@ export type Mark = {
   starts: number;
   /** How often it went on with another login: what a long run does, and no sign that it keeps dying. */
   moves?: number;
+  /** Milliseconds of its minutes it has used, over all its starts. */
+  worked?: number;
   worker: Proc;
   procs: Proc[];
 };

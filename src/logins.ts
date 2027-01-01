@@ -4,24 +4,30 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   realpathSync,
   renameSync,
   statSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { config, type Provider } from "./config.js";
+import { config, type Open, type Provider } from "./config.js";
+import { type Desk, restLogin, takePlace } from "./ledger.js";
 
-// The logins agents run on, taken in turn: your own, each signed in by its provider's own command. A run
-// stays on one login while it can; one that is refused rests until its window resets, and the run goes
-// on, from where it was, with the next.
+// The logins agents run on: your own, each signed in by its provider's own command. Which one an agent
+// gets is `spread` in the config. A run stays on one login while it can; one that is refused rests until
+// its window resets, and the run goes on, from where it was, with another.
 
 /** `path` is the folder it is signed in to, and `name` that folder's own name. One that is an API key has
  * a folder here for its conversations; `keyIn`, and its name, is the environment variable it is in. */
-export type Login = { provider: Provider; name: string; path: string; keyIn?: string };
+export type Login = {
+  provider: Provider;
+  name: string;
+  path: string;
+  keyIn?: string;
+  /** Agents at once on it. */
+  atOnce: number;
+};
 
 const REST_WITHOUT_RESET_MS = 30 * 60_000;
 /** Too many requests at once passes by itself. */
@@ -50,89 +56,93 @@ export class SignedOut extends LoginLimited {
 }
 
 export class NoLogin extends Error {}
+/** Each login that is open has as many agents as it takes. */
+export class LoginsFull extends Error {}
 
-export const loginsOf = (provider: Provider): Login[] =>
-  config().logins[provider].flatMap((login) => {
-    if (typeof login === "object") {
+export const loginsOf = (provider: Provider): Login[] => {
+  const { logins } = config();
+  return logins[provider].flatMap((said) => {
+    const login = typeof said === "string" ? { folder: said } : said;
+    const { atOnce = logins.atOnce } = login;
+    if ("keyIn" in login) {
       const { keyIn } = login;
       const path = join(config().state, "keys", provider, keyIn);
-      return process.env[keyIn] ? { provider, name: keyIn, path, keyIn } : [];
+      return process.env[keyIn] ? [{ provider, name: keyIn, path, keyIn, atOnce }] : [];
     }
-    return existsSync(provider === "codex" ? join(login, "auth.json") : login)
-      ? { provider, name: basename(login), path: login }
+    const path = login.folder;
+    return existsSync(provider === "codex" ? join(path, "auth.json") : path)
+      ? [{ provider, name: basename(path), path, atOnce }]
       : [];
   });
+};
+/** Agents a provider's logins take together. Keys stand in for subscriptions, and add none beside them. */
+export const placesOf = (provider: Provider): number => {
+  const all = loginsOf(provider);
+  const subscriptions = all.filter((l) => !l.keyIn);
+  return (subscriptions.length ? subscriptions : all).reduce((n, l) => n + l.atOnce, 0);
+};
 
 /** The key of a login that is one. It goes to the provider's program and to nothing the agent runs. */
 export const keyOf = (login: Login) => (login.keyIn ? process.env[login.keyIn] : undefined);
 
-/** What every worker knows of the logins: which rest until when, and whose turn is next. A file, since
- * one worker's refusal is news to the others. Two that write at once lose a turn, and no more. */
-type Known = {
-  rest: Record<string, { until: number; out: boolean }>;
-  turn: Record<string, number>;
-};
-const knownFile = () => join(config().state, "logins.json");
-const known = (): Known => {
-  try {
-    return JSON.parse(readFileSync(knownFile(), "utf8"));
-  } catch {
-    return { rest: {}, turn: {} };
-  }
-};
-const tell = (change: (now: Known) => void) => {
-  const now = known();
-  change(now);
-  const file = knownFile();
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  const part = `${file}.${process.pid}`;
-  writeFileSync(part, JSON.stringify(now));
-  renameSync(part, file);
-};
-
 export function rest(login: Login, limited: LoginLimited) {
-  const out = limited instanceof SignedOut;
   const until =
     limited.resetsAt && limited.resetsAt > Date.now()
       ? limited.resetsAt
       : Date.now() + (limited.crowded ? REST_CROWDED_MS : REST_WITHOUT_RESET_MS);
-  tell((now) => {
-    now.rest[login.path] = { until, out };
-  });
+  restLogin(login.path, until, limited instanceof SignedOut);
 }
 
-const openIn = (now: Known, login: Login) => (now.rest[login.path]?.until ?? 0) <= Date.now();
+/** One of those that have a place, as `spread` says. */
+function spreadOver(logins: Login[], desk: Desk): Login {
+  const { spread } = config().logins;
+  const open: Open[] = logins.map(({ provider, name, path, atOnce }) => ({
+    ...{ provider, name, path, atOnce },
+    atWork: desk.atWork(path),
+  }));
+  // Beginning each time with another, so that equals take turns.
+  const from = desk.turn % open.length;
+  const turned = [...open.slice(from), ...open.slice(0, from)];
+  const share = (o: Open) => o.atWork / o.atOnce;
+  const chosen =
+    typeof spread === "function"
+      ? spread(open)
+      : spread === "fill"
+        ? open[0]
+        : spread === "turns"
+          ? turned[0]
+          : turned.reduce((a, b) => (share(b) < share(a) ? b : a));
+  const login = logins.find((l) => l.path === chosen?.path);
+  if (!login) throw new Error("`spread` has to give back one of the logins it was given.");
+  return login;
+}
 
-/** Whose turn it is. `last` is the login a conversation is on: it stays there while that is open, where
- * its prompt is still cached, unless that is a key and a subscription is open again. */
+/** The login a run works on, with a place on it that is the run's until `leavePlace`. `last` is the one
+ * its conversation is on: it stays there while that is open, where its prompt is still cached, unless
+ * that is a key and a subscription is open again. */
 export function nextLogin(
   provider: Provider,
+  run: { id: string; workflow: string },
   may: (login: Login) => boolean = () => true,
   last?: string,
 ): Login {
   const all = loginsOf(provider).filter(may);
-  const now = known();
-  const turn = now.turn[provider] ?? 0;
-  const every = all.filter((l) => openIn(now, l));
-  const subscriptions = every.filter((l) => !l.keyIn);
-  const open = subscriptions.length ? subscriptions : every;
-  const held = last && open.find((l) => l.name === last);
-  if (held) return held;
-  const login = open[turn % Math.max(1, open.length)];
-  if (login) {
-    tell((n) => {
-      n.turn[provider] = turn + 1;
-    });
-    return login;
-  }
-  // One that is signed out comes back by a person's hand and by no wait.
-  const resting = all.filter((l) => !now.rest[l.path]?.out);
-  if (!resting.length)
-    throw new NoLogin(
-      `No ${provider} login here is ${all.length ? "signed in" : "one it may use"}.`,
-    );
-  const until = Math.min(...resting.map((l) => now.rest[l.path]?.until ?? 0));
-  throw new LoginLimited(`Every ${provider} login`, until, false);
+  return takePlace(provider, run, (desk) => {
+    const every = all.filter((l) => (desk.rest(l.path)?.until ?? 0) <= Date.now());
+    const subscriptions = every.filter((l) => !l.keyIn);
+    const open = subscriptions.length ? subscriptions : every;
+    const room = open.filter((l) => desk.mine === l.path || desk.atWork(l.path) < l.atOnce);
+    if (room.length) return room.find((l) => l.name === last) ?? spreadOver(room, desk);
+    if (open.length) throw new LoginsFull(`Every open ${provider} login has all it takes.`);
+    // One that is signed out comes back by a person's hand and by no wait.
+    const resting = all.filter((l) => !desk.rest(l.path)?.out);
+    if (!resting.length)
+      throw new NoLogin(
+        `No ${provider} login here is ${all.length ? "signed in" : "one it may use"}.`,
+      );
+    const until = Math.min(...resting.map((l) => desk.rest(l.path)?.until ?? 0));
+    throw new LoginLimited(`Every ${provider} login`, until, false);
+  });
 }
 
 /** The Claude Code settings that pick a login. macOS keeps the default folder's sign-in under a

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -127,42 +127,83 @@ describe("what a workflow uses", () => {
   it("is refused where two would set one agent differently", () => {
     expect(() => bind(engine, [uses("a"), uses("b", { retries: 1 })])).toThrow(/two ways/);
   });
+});
 
-  it("has more places the more logins there are", () => {
-    const root = mkdtempSync(join(tmpdir(), "places-"));
-    const claude = ["a", "b", "c"].map((name) => join(root, name));
-    for (const path of claude) mkdirSync(path);
-    configure({ logins: { claude, codex: [] }, atOnce: { claude: 20, codex: 7 } });
-    const { agents } = bind(engine, [uses("a")]);
-    expect(agents[0].concurrency[1].maxRuns).toBe("input.on == 'claude' ? 60 : 7");
+describe("the limits on agents at once", () => {
+  const one = (name: string, aPart?: number) =>
+    defineWorkflow({
+      name,
+      description: "",
+      build: (uses) => {
+        const write = uses.agent(writer, { aPart });
+        return async (_: object, flow) => (await flow.step(write, { input: { n: 1 } })).output;
+      },
+    });
+  const asks = async (name: string, aPart?: number) => {
+    const { asked } = await run(one(name, aPart), {});
+    return asked[0]?.input;
+  };
+  const three = [1, 2, 3].map(() => mkdtempSync(join(tmpdir(), "claude-")));
+  configure({ logins: { claude: three, codex: [{ keyIn: "HOME" }], atOnce: 15 } });
+
+  it("are as many as the logins take, and go with each step", async () => {
+    expect(await asks("one")).toMatchObject({
+      workflow: "one",
+      most: { part: 8, on: 45, workflow: 1_000_000, all: 1_000_000 },
+    });
+    const [first, ...others] = three as [string, string, string];
+    configure({ logins: { claude: [{ folder: first, atOnce: 30 }, ...others], codex: [] } });
+    const { most } = await asks("one", 3);
+    expect(most).toMatchObject({ part: 3, on: 60 });
+  });
+
+  it("can be lower for everything, a provider, any workflow, and one by its name", async () => {
+    configure({
+      limits: {
+        atOnce: 40,
+        claude: { atOnce: 12 },
+        eachWorkflow: { atOnce: 10, claude: { atOnce: 9 } },
+        workflows: { big: { atOnce: 30 } },
+      },
+    });
+    expect((await asks("small")).most).toMatchObject({
+      ...{ all: 40, on: 12, workflow: 10, workflowOn: 9 },
+    });
+    // What is not said of it is as for any other.
+    expect((await asks("big")).most).toMatchObject({ workflow: 30, workflowOn: 9 });
+  });
+
+  it("are shared by every agent there is, but for that on a part", () => {
+    const { concurrency } = bind(engine, [one("one")]).agents[0] as Any;
+    expect(concurrency[0].name).toBeUndefined();
+    for (const entry of concurrency.slice(1)) expect(entry.isTenantScoped).toBe(true);
   });
 });
 
-describe("the limits on agents", () => {
-  const given = (leave: number) => {
+describe("a step that is told to come later", () => {
+  it("gives its place back, and is asked for again when its turn comes", async () => {
     configure({
-      logins: {
-        claude: [1, 2, 3].map(() => mkdtempSync(join(tmpdir(), "claude-"))),
-        codex: [{ keyIn: "HOME" }],
-      },
-      atOnce: { claude: 15, codex: 15 },
-      leave: { claude: leave, codex: leave },
+      state: mkdtempSync(join(tmpdir(), "state-")),
+      limits: { workflows: { slow: { perMinute: { agents: 1 } } } },
     });
-    const one = defineWorkflow({
-      name: "one",
+    const slow = defineWorkflow({
+      name: "slow",
       description: "",
       build: (uses) => {
-        uses.agent(writer);
-        return async () => null;
+        const write = uses.agent(writer);
+        return async (_: object, flow) => (await flow.step(write, { input: { n: 1 } })).output;
       },
     });
-    return (bind(engine, [one]).agents[0] as Any).concurrency as Any[];
-  };
-  it("count every workflow's agents together by login, and leave places for other kinds", () => {
-    const [, kind, all] = given(10);
-    expect(all).toMatchObject({ name: "logins", isTenantScoped: true });
-    expect(all.maxRuns).toBe("input.on == 'claude' ? 45 : 15");
-    expect(kind.maxRuns).toBe("input.on == 'claude' ? 35 : 5");
-    expect(given(20)[1].maxRuns).toBe("input.on == 'claude' ? 25 : 1");
+    const { flows } = bind(engine, [slow]);
+    const keys: string[] = [];
+    const ctx = {
+      workflowRunId: () => "w1",
+      runChild: async (_: Any, given: Any, { key }: { key: string }) => {
+        keys.push(`${key} ${given.asked}`);
+        return keys.length === 1 ? { later: "a" } : { output: { n: 2 }, dollars: 1 };
+      },
+    };
+    expect(await flows.get("slow").fn({}, ctx)).toEqual({ n: 2 });
+    expect(keys).toEqual(["0 undefined", "0~1 a"]);
   });
 });

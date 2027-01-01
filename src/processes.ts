@@ -67,7 +67,13 @@ export const me = (): Proc => {
   const row = listed().find((r) => r.pid === process.pid);
   return { pid: process.pid, began: row?.began ?? "" };
 };
-export const isThere = (proc: Proc) => listed().some((row) => same(row, proc));
+/** Those of them that still run. */
+export function areThere(known: Proc[]): Proc[] {
+  if (!known.length) return [];
+  const rows = listed();
+  return known.filter((proc) => rows.some((row) => same(row, proc)));
+}
+export const isThere = (proc: Proc) => areThere([proc]).length > 0;
 
 /** Stop them and what they started, and say how many there were. */
 export function stopAll(known: Proc[]): number {

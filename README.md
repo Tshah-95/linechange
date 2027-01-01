@@ -37,7 +37,8 @@ run.dollars; // what it would have cost at list price
 
 - **One definition, either provider.** An agent runs on the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)
   or the [Codex SDK](https://www.npmjs.com/package/@openai/codex-sdk) by changing `on`.
-- **Several logins, taken in turn**, and API keys for when every one of them is resting.
+- **Several logins, shared out evenly** or your own way, and API keys for when every one of them is resting.
+- **Limits you set in one file**: agents at once, and agents or dollars an hour, day or week, over everything, a provider or one workflow.
 - **Typed answers.** One that does not fit goes back to the agent.
 - **It sees only what you name** of your home folder. The rest of it, and every `.env` file, stays out of its reach.
 - **Nothing is lost to a crash.** A run goes on from its last action, and no process outlives its run.
@@ -65,12 +66,12 @@ codex login
 mkdir -p ~/.codex-2 && CODEX_HOME=~/.codex-2 codex login
 ```
 
-Then name those folders in `configure`, once, before anything runs. With one login of each there is nothing to configure. The other
-settings are in [src/config.ts](src/config.ts): where runs are kept, the models, how many agents run at once on a login, what to hide.
+Then name those folders, once, before anything runs: in code, as above, or in a [file of settings](#settings), `configure("linechange.toml")`. With one
+login of each there is nothing to configure.
 
 An API key goes in the same list, by the name of the environment variable it is in: `claude: ["/home/me/.claude", { keyIn: "ANTHROPIC_API_KEY" }]`.
 It costs money for each call, so it is taken only while every subscription is resting, and a run goes back to a subscription when one is open. With
-keys alone they are taken in turn. The agent's shell cannot see the key.
+keys alone they are shared out like subscriptions. The agent's shell cannot see the key.
 
 The logins are your own accounts, for your own work: nothing here signs anybody in, or copies or shares a sign-in.
 
@@ -82,6 +83,74 @@ console.log(await check("claude"), await check("codex")); // passed: true, and e
 ```
 
 Run it again after moving either SDK.
+
+## Settings
+
+Everything about *running* agents is in one place ([src/config.ts](src/config.ts)). Agents and workflows are code, since their prompts, types and tools are.
+What is only the engine's own (its database, ports, how long it keeps runs) is set in Hatchet.
+
+```toml
+folder = "~/agents"                 # where runs are kept
+state = "~/agents/state"            # who is at work, what was used
+hide = ["/data"]                    # out of every agent's sight, beside the home folder and the drives
+
+[logins]
+claude = ["~/.claude", { folder = "~/.claude-home", at_once = 30 }, { key_in = "ANTHROPIC_API_KEY" }]
+codex = ["~/.codex"]
+at_once = 15                        # agents on each login that does not say its own
+spread = "even"                     # or "turns", or "fill"
+
+[limits]                            # every workflow together
+at_once = 60
+per_hour = { agents = 200 }
+per_day = { dollars = 500 }
+codex = { at_once = 20 }            # the same settings, for one provider
+
+[limits.each_workflow]              # any one workflow
+at_once = 30
+
+[limits.workflows.outline-documents]    # this one; what it leaves out is as in each_workflow
+per_day = { agents = 100, dollars = 50 }
+
+[steps]                             # where an agent or a workflow does not say its own
+retries = 3                         # tries after a failure
+starts = 6                          # how often one run is picked up, when its workers keep dying
+repairs = 2                         # how often an answer that does not fit its type goes back
+rounds = 3                          # how often a check looks at the work
+each_part = 8                       # runs of one agent at once for one part
+queue = "72h"                       # how long a step may wait for a place
+code_retries = 2
+code_time = "2h"
+workflow_time = "168h"
+
+[workers]                           # how many steps one worker takes at once
+agents = 30
+code = 8
+workflows = 200
+
+[models.best]                       # best, good and fast
+claude = "claude-opus-5-6"
+
+[prices."some-new-model"]           # dollars a million tokens
+input = 1
+cached = 0.1
+write = 1.25
+write_hour = 2
+output = 5
+```
+
+Everything can be left out, and nothing is limited over time unless you say so. A name it does not know is refused. The same settings in code are in camel case (`limits: { perDay: { dollars: 500 } }`).
+The file is read again when it changes, so a limit can be moved while agents work: one over time holds within a minute, and `at_once` from the next agent a workflow asks
+for (those queued before it go by the newest number too).
+`folder`, `state`, `[steps]` and `[workers]` need the workers started again. `limitsInUse()` says how much of each limit is used.
+
+- **`at_once`** holds over all workers, on every machine. No provider gets more than its logins take together.
+- **`per_minute`, `per_hour`, `per_day`, `per_week`** count any stretch of that length, not from midnight, over the workers that share one `state` folder.
+  An agent that has to wait gives its place to others meanwhile. Each round of a check is an agent more.
+- **Dollars** are list price, on a subscription too. When they are used no new agent begins; those at work go on to their end, so it can end somewhat over.
+  To stop one agent in the middle, give it `limits.dollars`.
+- **`spread`** is which login the next agent goes to. `even` is the one with the smallest share of its `at_once` taken, so a login that takes twice as many gets twice as many. `turns` is
+  each after the other, and `fill` the first in the list until it is full. In code it can be a function: `spread: (open) => open[0]`. A conversation stays on its login while it can, whatever this says.
 
 ## An agent
 
@@ -96,7 +165,7 @@ Run it again after moving either SDK.
 | `access` | Folders and files it may `read`, those it may `write`, and what to `deny` inside them, worked out from the input. It sees no other part of the home folder or other drives, and never an `.env` file. Its own run folder is always its to write |
 | `tools` | Functions of yours with typed input (`defineTool`, or `commandTool` for a program). They run in your process, outside the sandbox, so a tool can write to a database the agent cannot reach |
 | `network`, `web`, `computer` | Whether its shell reaches the network; the provider's web search; whether it has a shell and files at all |
-| `limits` | `minutes` of work, and `dollars` at list price. A run that reaches either ends, and is not tried again |
+| `limits` | `minutes` of work, over all its starts, and `dollars` at list price. A run that reaches either ends, and is not tried again |
 
 A tool is the better grant: give an agent the one command that saves, not the folder and network the command needs.
 
@@ -159,12 +228,8 @@ const { id, answer } = await start(hatchet, outlineDocuments, { files }); // fro
 a long agent never keeps a second's work waiting. Keep them running however your machine does that. Each agent is a process of its own (some 180 MB
 for Claude). `stop(hatchet, id)` ends a workflow and every agent it started, which the dashboard's own cancel does not.
 
-Hatchet holds back what would crowd, over all the workers: 15 agents at once for each login (`atOnce`), and 8 of one agent for one `part` of the work
-(`aPart` changes it). The logins are counted as a worker starts, so start it again after adding one. `stage` says who goes first when places are short:
-later stages do, so that work nearly done is finished before more is begun.
-
-All workflows share the limit on logins. Of each provider's places, `leave` in the config says how many one kind of agent keeps free for the others, so
-that a run of eighty does not hold up a run of one.
+The [limits](#settings) say how many agents are at work. `stage` says who goes first when places are short: later stages do, so that work nearly done is finished before
+more is begun. `part` and `aPart` keep one project or document from taking every place of a workflow.
 
 Two versions of a workflow can be at work side by side. `connect("v2-")` puts a name before all that the engine is given, and workers and
 starts that say the same one find each other and nothing else. `start` waits until a worker has taken the
@@ -177,8 +242,8 @@ Each run keeps `~/.linechange/runs/<agent>/<run>/`: `run.json` (what it was give
 - **A run that is cut off goes on from its last action.** Both SDKs write the conversation down as it happens; `src/mark.ts` keeps which
   one it is. When a step comes round again, whatever was left running is stopped first, then the agent goes on in its own folder. At most
   the action it was in the middle of is done twice, and it is told to look before repeating it. So a tool that writes must be safe to
-  call twice. A run is picked up five times, no more. In a workflow this is done for you; with `runAgent` alone, give it a `mark`, a file to keep its place in.
-- **Logins** are taken in turn, and a conversation stays on its own while it can. One refused for its limit rests until it resets and the
+  call twice. A run is picked up five times, no more, and its minutes go on from where they were. In a workflow this is done for you; with `runAgent` alone, give it a `mark`, a file to keep its place in.
+- **Logins** are shared out by `spread`, and a conversation stays on its own while it can. None gets more agents than its `at_once`, also while another rests. One refused for its limit rests until it resets and the
   agent goes on, mid-task, on another, its conversation brought along. An API key refused for too many calls rests a minute. When all of them rest
   the run waits, and its minutes stand still. One that is signed out is passed over, and tried again after half an hour.
 - **Nothing outlives its run.** Every process an agent starts is noted each second and stopped when the run ends, however it ends. A command

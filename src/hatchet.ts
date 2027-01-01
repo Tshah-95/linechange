@@ -10,7 +10,8 @@ import {
 } from "@hatchet-dev/typescript-sdk/v1/index.js";
 import type { Agent } from "./agent.js";
 import { config, type Effort, type Grade, type Provider, stepsFolder } from "./config.js";
-import { loginsOf, NoLogin } from "./logins.js";
+import { type About, limitOf, mayBegin, turnOf } from "./ledger.js";
+import { NoLogin, placesOf } from "./logins.js";
 import { dropMark, sweep } from "./mark.js";
 import { Watched } from "./processes.js";
 import { type AgentRun, RunOver, runAgent } from "./run.js";
@@ -135,12 +136,11 @@ export type Check<Out> = {
   /** What is wrong, a line each; nothing if the work stands. Code can tell, or another agent: ask it, or
    * run a step of code, through the `flow` given here. */
   check: (run: AgentRun<Out>, flow: Flow) => Promise<string[]> | string[];
-  /** How often the work is looked at, the first time counted. */
+  /** How often the work is looked at, the first time counted. `steps.rounds` in the config unless said. */
   rounds?: number;
   /** What the agent is told, where a plain list of what is wrong will not do. */
   say?: (wrong: string[]) => string;
 };
-const ROUNDS = 3;
 
 /** An agent's run as a workflow gets it: its last, with the price of every round. */
 export type StepRun<Out = unknown> = AgentRun<Out> & {
@@ -153,6 +153,7 @@ export type StepRun<Out = unknown> = AgentRun<Out> & {
 /** Later stages go first: work that is nearly done is finished before more is begun. */
 export type Stage = "first" | "middle" | "last";
 const PRIORITY = { first: Priority.LOW, middle: Priority.MEDIUM, last: Priority.HIGH };
+/** What is not said is as `steps` in the config has it. */
 export type AgentOptions = {
   retries?: number;
   stage?: Stage;
@@ -160,7 +161,12 @@ export type AgentOptions = {
   aPart?: number;
 };
 
-export type AgentTask<In, Out> = { agent: Agent<In, Out>; stage: Stage; task: Json };
+export type AgentTask<In, Out> = {
+  agent: Agent<In, Out>;
+  stage: Stage;
+  aPart?: number;
+  task: Json;
+};
 /** A step that is code: what a workflow does between agents. It runs again from its beginning if it is
  * cut off, so it must be safe to run twice. */
 export type CodeTask<In, Out> = { task: Json; readonly types?: [In, Out] };
@@ -199,17 +205,40 @@ export async function unfinished(hatchet: Hatchet, workflow: string): Promise<nu
   return rows.length;
 }
 
-/** How many agents may be at work on each provider, over every worker: what its logins bear together.
- * Worked out as a worker starts, so one is started again after a login is added. */
-const places = (provider: Provider) => {
-  const logins = loginsOf(provider);
-  // Keys stand in for subscriptions, and add no places beside them.
-  const subscriptions = logins.filter((login) => !login.keyIn).length;
-  return Math.max(1, subscriptions || logins.length) * config().atOnce[provider];
+/** What the engine counts a step by, and how many it lets through at once. They go with each step, so a
+ * limit that is changed holds from the next step on, with no worker started again. */
+type Counted = {
+  workflow: string;
+  /** Its name in the ledger, where it was asked for before and had to wait. */
+  asked?: string;
+  most: { part: number; workflow: number; workflowOn: number; on: number; all: number };
 };
+const NONE = 1_000_000;
+function mostOf(workflow: string, on: Provider, aPart?: number): Counted["most"] {
+  const { limits, steps } = config();
+  const one = limitOf(workflow);
+  return {
+    part: aPart ?? steps.eachPart,
+    workflow: one.atOnce ?? NONE,
+    workflowOn: one[on]?.atOnce ?? NONE,
+    // No more than its logins take: one beyond that would hold a place and do nothing.
+    on: Math.max(1, Math.min(limits[on]?.atOnce ?? NONE, placesOf(on))),
+    all: limits.atOnce ?? NONE,
+  };
+}
+/** A limit that every agent shares, whatever its workflow, space or kind. Each of them names these in the
+ * same order, which the engine needs. */
+const shared = (name: string, expression: string, most: keyof Counted["most"]) => ({
+  name,
+  isTenantScoped: true,
+  expression,
+  maxRuns: `int(input.most.${most})`,
+  limitStrategy: ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN,
+});
 
-const byProvider = (of: (provider: Provider) => number) =>
-  `input.on == 'claude' ? ${of("claude")} : ${of("codex")}`;
+/** What a step answers when its workflow, or all of them, has had its share for now. It gives its place
+ * back, and its workflow asks for it again when its turn comes. */
+type Later = { later: string };
 
 function taskOf(hatchet: Hatchet, agent: Agent<Json, Json>, options: AgentOptions) {
   return hatchet.task<Json, Json>({
@@ -218,36 +247,30 @@ function taskOf(hatchet: Hatchet, agent: Agent<Json, Json>, options: AgentOption
     // Hatchet's own defaults end a step after a minute, and give up a queued one after five.
     // An agent's own minutes end it; they stand still while it waits for a login.
     executionTimeout: "168h",
-    scheduleTimeout: "72h",
+    scheduleTimeout: config().steps.queue as Duration,
     // After a failure the agent goes on from its last action.
-    retries: options.retries ?? 3,
+    retries: options.retries ?? config().steps.retries,
     concurrency: [
       {
         expression: "input.part",
-        maxRuns: options.aPart ?? 8,
+        maxRuns: "int(input.most.part)",
         limitStrategy: ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN,
       },
-      // The engine counts this one for each kind of agent by itself.
-      {
-        expression: "input.on",
-        maxRuns: byProvider((p) => Math.max(1, places(p) - config().leave[p])),
-        limitStrategy: ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN,
-      },
-      // And this one for all of them together, whatever their workflow or space: the logins are the same.
-      {
-        name: "logins",
-        isTenantScoped: true,
-        expression: "input.on",
-        maxRuns: byProvider(places),
-        limitStrategy: ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN,
-      },
+      shared("agents-workflow-on", "input.workflow + ' ' + input.on", "workflowOn"),
+      shared("agents-workflow", "input.workflow", "workflow"),
+      shared("logins", "input.on", "on"),
+      shared("agents-all", "'all'", "all"),
     ],
     backoff: { factor: 4, maxSeconds: 1800 },
-    fn: async (step: Step<Json>, ctx): Promise<AgentRun<Json>> => {
-      const { input, part: _, ...chosen } = step;
+    fn: async (step: Step<Json> & Counted, ctx): Promise<AgentRun<Json> | Later> => {
+      const { input, part: _, most: __, workflow, asked, ...chosen } = step;
+      const run = asked ?? ctx.taskRunExternalId();
+      const provider = chosen.on ?? agent.on;
+      if (mayBegin({ run, workflow, provider }) !== null) return { later: run };
       return once(ctx.taskRunExternalId(), ctx.abortController.signal, (signal, mark) =>
         runAgent(agent, input, {
           ...chosen,
+          counted: { run, workflow },
           signal,
           mark,
           onEvent: (event) => {
@@ -271,6 +294,7 @@ export class Flow {
   #asked = 0;
   constructor(
     readonly ctx: DurableContext<Json>,
+    private readonly workflow: string,
     private readonly prefix = "",
     private readonly spent = { dollars: 0 },
   ) {}
@@ -290,24 +314,30 @@ export class Flow {
    * quiet queue, up to 45 seconds later. */
   async #agent<In, Out>(
     key: string,
-    { agent, task, stage }: AgentTask<In, Out>,
-    { input, part, on, grade, effort, resume }: Step<In>,
+    { agent, task, stage, aPart }: AgentTask<In, Out>,
+    { input, part, on: asks, grade, effort, resume }: Step<In>,
   ) {
-    const run: AgentRun<Out> = await this.ctx.runChild<Json, Json>(
-      task,
-      // `on` and `part` are what the engine counts by, so both are always there.
-      {
-        input,
-        grade,
-        effort,
-        resume,
-        on: resume?.run.on ?? on ?? agent.on,
-        part: part ?? this.id,
-      },
-      { priority: PRIORITY[stage], key },
-    );
-    this.spent.dollars += run.dollars;
-    return run;
+    const on = resume?.run.on ?? asks ?? agent.on;
+    const { workflow } = this;
+    let asked: string | undefined;
+    for (let again = 0; ; again++) {
+      const run: AgentRun<Out> | Later = await this.ctx.runChild<Json, Json>(
+        task,
+        // `on`, `part` and those after are what the engine counts by, so all are always there.
+        {
+          ...{ input, grade, effort, resume, on, part: part ?? this.id },
+          ...{ workflow, asked, most: mostOf(workflow, on, aPart) },
+        },
+        { priority: PRIORITY[stage], key: again ? `${key}~${again}` : key },
+      );
+      if (!("later" in run)) {
+        this.spent.dollars += run.dollars;
+        return run;
+      }
+      asked = run.later;
+      const about: About = { run: asked, workflow, provider: on };
+      await turnOf(about, this.ctx.abortController?.signal);
+    }
   }
 
   /** Runs one agent and gives its typed answer, once its check has nothing left to say or its rounds are
@@ -340,11 +370,14 @@ export class Flow {
     first: AgentRun<Out>,
     given: Omit<Step<In>, "resume" | "on"> & Check<Out>,
   ): Promise<StepRun<Out>> {
-    const { check, say, rounds: most = ROUNDS, ...rest } = given;
+    const { check, say, rounds: most = config().steps.rounds, ...rest } = given;
     let run = first;
     let { dollars } = first;
     for (let rounds = 1; ; rounds++) {
-      const wrong = await check(run, new Flow(this.ctx, `${key}.${rounds}.`, this.spent));
+      const wrong = await check(
+        run,
+        new Flow(this.ctx, this.workflow, `${key}.${rounds}.`, this.spent),
+      );
       if (!wrong.length || rounds >= most) return { ...run, dollars, wrong, rounds };
       run = await this.#agent(`${key}.${rounds}`, task, {
         ...rest,
@@ -399,7 +432,7 @@ export type Uses = {
 export type Workflow<In = Json, Out = Json> = {
   name: string;
   description: string;
-  /** How long it may take in all; a week unless said. */
+  /** How long it may take in all; `steps.workflowTime` in the config unless said. */
   within?: Duration;
   /** Names what it uses, and gives the code that uses it. */
   build: (uses: Uses) => (input: In, flow: Flow) => Promise<Out>;
@@ -422,16 +455,16 @@ export function bind(hatchet: Hatchet, workflows: Workflow[]) {
           throw new Error(`${agent.name} is used in two ways, by ${name} and before it.`);
         const task = known?.task ?? taskOf(hatchet, agent, rest);
         agents.set(agent.name, { agent, options: said, task });
-        return { agent, stage, task };
+        return { agent, stage, aPart: rest.aPart, task };
       },
       code: (step, fn) => {
         const whole = `${name}-${step}`;
         if (codes.has(whole)) throw new Error(`${name} has two steps called ${step}.`);
         const task = hatchet.task<Json, Json>({
           name: whole,
-          executionTimeout: "2h",
-          scheduleTimeout: "72h",
-          retries: 2,
+          executionTimeout: config().steps.codeTime as Duration,
+          scheduleTimeout: config().steps.queue as Duration,
+          retries: config().steps.codeRetries,
           fn: async (input: Json, ctx) => await fn(input, ctx.abortController.signal),
         });
         codes.set(whole, task);
@@ -443,8 +476,8 @@ export function bind(hatchet: Hatchet, workflows: Workflow[]) {
       hatchet.durableTask<Json, Json>({
         name,
         description,
-        executionTimeout: within ?? "168h",
-        fn: (input: Json, ctx) => run(input, new Flow(ctx)),
+        executionTimeout: within ?? (config().steps.workflowTime as Duration),
+        fn: (input: Json, ctx) => run(input, new Flow(ctx, name)),
       }),
     );
   }
@@ -469,7 +502,9 @@ export async function work(
   workflows: Workflow[],
   options: { name: string; takes?: Takes; slots?: number },
 ) {
-  const { name, takes = "all", slots = 8 } = options;
+  const { name, takes = "all" } = options;
+  const { workers } = config();
+  const slots = options.slots ?? (takes === "code" ? workers.code : workers.agents);
   const swept = sweep(stepsFolder());
   if (swept.processes)
     console.log(`stopped ${swept.processes} processes left by ${swept.runs} runs`);
@@ -487,7 +522,7 @@ export async function work(
       ...(takes === "code" ? [] : agents),
     ],
     slots,
-    ...(takes === "agents" ? {} : { durableSlots: 200 }),
+    ...(takes === "agents" ? {} : { durableSlots: workers.workflows }),
   });
   await worker.start();
 }

@@ -15,7 +15,25 @@ import { askClaude } from "./claude.js";
 import { askCodex } from "./codex.js";
 import { config, type Effort, type Grade, type Provider, runsFolder } from "./config.js";
 import type { AgentEvent, Answer, Job } from "./events.js";
-import { carry, type Login, LoginLimited, NoLogin, nextLogin, rest, SignedOut } from "./logins.js";
+import {
+  type About,
+  leavePlace,
+  mayBegin,
+  pause,
+  tellUsed,
+  turnOf,
+  watchesDollars,
+} from "./ledger.js";
+import {
+  carry,
+  type Login,
+  LoginLimited,
+  LoginsFull,
+  NoLogin,
+  nextLogin,
+  rest,
+  SignedOut,
+} from "./logins.js";
 import { dropMark, type Mark, readMark, thisWorker, writeMark } from "./mark.js";
 import { rateOf, type Spent, spent } from "./price.js";
 import { stopAll, Watched } from "./processes.js";
@@ -38,6 +56,9 @@ export type RunOptions = {
   resume?: { run: Pick<AgentRun, "on" | "login" | "session" | "folder">; say: string };
   /** A file that says where an unfinished run got to. Given one that is there, the run goes on from it. */
   mark?: string;
+  /** What its limits are counted under, where a workflow started it: the workflow's name, and its own in
+   * the ledger. */
+  counted?: { run: string; workflow: string };
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
 };
@@ -67,11 +88,11 @@ export type AgentRun<Out = unknown> = {
 /** A run that must not be tried again: it would end the same way, or cost as much again. */
 export class RunOver extends Error {}
 
-/** An answer that does not fit its type goes back to the agent this many times. */
-const REPAIRS = 2;
-/** A run that keeps dying is not picked up for ever. */
-const STARTS = 6;
 const PRICED_EVERY_MS = 5_000;
+/** How long the minutes it worked can go unwritten, and so be given again to one that is cut off. */
+const NOTED_EVERY_MS = 5_000;
+/** Where every login that is open is full, and one of them may have a place again at any moment. */
+const FULL_MS = 2_000;
 
 const AGAIN = {
   stopped:
@@ -86,18 +107,27 @@ const stamp = () => {
   return `${at.slice(0, 10)}-${at.slice(11, 19).replaceAll(":", "")}-${randomBytes(3).toString("hex")}`;
 };
 
-/** An agent's minutes. They stop while every login is resting, since nothing is being done. */
+/** An agent's minutes, over all its starts. They stand still while it waits for a login. */
 class Minutes {
   readonly #over = new AbortController();
   #left: number;
   #since = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   readonly signal = this.#over.signal;
-  constructor(readonly minutes: number) {
-    this.#left = minutes * 60_000;
+  #going = false;
+  constructor(
+    readonly minutes: number,
+    worked = 0,
+  ) {
+    this.#left = minutes * 60_000 - worked;
     this.go();
   }
+  /** Milliseconds, those of its earlier starts too. */
+  get worked() {
+    return this.minutes * 60_000 - this.#left + (this.#going ? Date.now() - this.#since : 0);
+  }
   go() {
+    this.#going = true;
     this.#since = Date.now();
     this.#timer = setTimeout(
       () => this.stop(new RunOver(`It had ${this.minutes} minutes, and they are over.`)),
@@ -107,6 +137,7 @@ class Minutes {
   hold() {
     clearTimeout(this.#timer);
     this.#left -= Date.now() - this.#since;
+    this.#going = false;
   }
   stop(why: Error) {
     clearTimeout(this.#timer);
@@ -116,15 +147,6 @@ class Minutes {
     clearTimeout(this.#timer);
   }
 }
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((done, fail) => {
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", () => {
-      clearTimeout(timer);
-      fail(signal.reason);
-    });
-  });
 
 export async function runAgent<In, Out>(
   agent: Agent<In, Out>,
@@ -139,7 +161,7 @@ export async function runAgent<In, Out>(
   if (old) {
     // Its worker is gone, but the agent itself may not be.
     stopAll(old.procs);
-    if (old.starts >= STARTS) {
+    if (old.starts >= config().steps.starts) {
       dropMark(options.mark as string);
       throw new RunOver(`${agent.name} was started ${old.starts} times and never finished.`);
     }
@@ -165,6 +187,7 @@ export async function runAgent<In, Out>(
     since: old?.since ?? new Date().toISOString(),
     starts: (old?.starts ?? 0) + 1,
     moves: old?.moves ?? 0,
+    worked: old?.worked ?? 0,
     worker: thisWorker(),
     procs: [],
   };
@@ -186,9 +209,14 @@ export async function runAgent<In, Out>(
   };
   noted();
 
+  const { workflow = "", run: counted = id } = options.counted ?? {};
+  const about: About = { run: counted, workflow, provider: on };
+  // A step of a workflow has waited for its turn before this, and goes straight on.
+  while (mayBegin(about) !== null) await turnOf(about, options.signal);
+
   const keep = (file: string, value: unknown) =>
     writeFileSync(join(kept, file), `${JSON.stringify(value, null, 2)}\n`);
-  const minutes = new Minutes(agent.limits.minutes);
+  const minutes = new Minutes(agent.limits.minutes, mark.worked);
   const signal = options.signal
     ? AbortSignal.any([options.signal, minutes.signal])
     : minutes.signal;
@@ -209,10 +237,13 @@ export async function runAgent<In, Out>(
       noted();
     }
     const most = agent.limits.dollars;
-    if (event.type !== "gets" || !most || Date.now() - pricedAt < PRICED_EVERY_MS) return;
+    if (event.type !== "gets" || Date.now() - pricedAt < PRICED_EVERY_MS) return;
+    const shared = watchesDollars(about);
+    if (!most && !shared) return;
     pricedAt = Date.now();
     const dollars = price()?.dollars ?? 0;
-    if (dollars > most)
+    if (shared) tellUsed(about, dollars);
+    if (most && dollars > most)
       minutes.stop(new RunOver(`It had $${most}, and has used $${dollars.toFixed(4)}.`));
   };
 
@@ -221,10 +252,10 @@ export async function runAgent<In, Out>(
   const server = serveTools(tools, { folder, signal }, agent.computer);
   const started = Date.now();
   const first = resume?.say ?? agent.prompt(input, { folder });
-  const about = { id, agent: agent.name, on, model, effort, startedAt: mark.since };
+  const header = { id, agent: agent.name, on, model, effort, startedAt: mark.since };
   if (!old)
     keep("run.json", {
-      ...about,
+      ...header,
       input,
       prompt: first,
       instructions: agent.instructions,
@@ -234,18 +265,21 @@ export async function runAgent<In, Out>(
   /** One turn, on whichever login can take it, however many that needs. */
   const ask = async (prompt: string): Promise<Answer> => {
     let say = prompt;
+    let full = false;
     for (;;) {
       const last = login?.name ?? (mark.login || resume?.run.login);
       const may = (l: Login) => !options.login || l.name === options.login;
       try {
-        login = nextLogin(on, may, session ? last : undefined);
+        login = nextLogin(on, { id, workflow }, may, session ? last : undefined);
+        full = false;
       } catch (error) {
-        if (!(error instanceof LoginLimited) || error.resetsAt === null) throw error;
-        onEvent({ type: "goes on", why: `waits: ${error.message}` });
+        const limited = error instanceof LoginLimited && error.resetsAt !== null;
+        if (!limited && !(error instanceof LoginsFull)) throw error;
+        if (limited || !full) onEvent({ type: "goes on", why: `waits: ${error.message}` });
+        full = !limited;
+        const wait = limited ? (error.resetsAt as number) - Date.now() + 5_000 : FULL_MS;
         minutes.hold();
-        await sleep((error.resetsAt as number) - Date.now() + 5_000, signal).finally(() =>
-          minutes.go(),
-        );
+        await pause(wait, signal).finally(() => minutes.go());
         continue;
       }
       if (session) carry(session, login);
@@ -284,6 +318,7 @@ export async function runAgent<In, Out>(
       } catch (error) {
         if (!(error instanceof LoginLimited)) throw error;
         rest(login, error);
+        leavePlace(id);
         if (error instanceof SignedOut || !error.began) {
           // Nothing was done: the same words, to another. A conversation begun for them is left.
           session = mark.session ?? resume?.run.session ?? null;
@@ -315,6 +350,7 @@ export async function runAgent<In, Out>(
       output: 0,
       dollars: 0,
     };
+    tellUsed(about, dollars);
     return {
       usage,
       dollars,
@@ -323,6 +359,11 @@ export async function runAgent<In, Out>(
       compactions: compactions(),
     };
   };
+  const noteMinutes = () => {
+    mark.worked = minutes.worked;
+    noted();
+  };
+  const noting = setInterval(noteMinutes, NOTED_EVERY_MS);
   try {
     if (old)
       onEvent({
@@ -331,7 +372,7 @@ export async function runAgent<In, Out>(
       });
     let answer = await ask(old?.session ? goOn("stopped") : first);
     let fits = agent.output.safeParse(answer.output);
-    for (let i = 0; !fits.success && i < REPAIRS; i++) {
+    for (let i = 0; !fits.success && i < config().steps.repairs; i++) {
       answer = await ask(
         `Your answer does not fit what is asked for:\n${z.prettifyError(fits.error)}\nGive it again, whole.`,
       );
@@ -356,7 +397,7 @@ export async function runAgent<In, Out>(
   } catch (error) {
     if (taken()) throw error;
     keep("result.json", {
-      ...about,
+      ...header,
       login: mark.login,
       session,
       error: error instanceof Error ? error.message : String(error),
@@ -365,9 +406,12 @@ export async function runAgent<In, Out>(
     // Without a login, or out of its limits, another try would end the same way.
     if (options.mark && (error instanceof RunOver || error instanceof NoLogin))
       dropMark(options.mark);
+    else noteMinutes();
     throw error;
   } finally {
+    clearInterval(noting);
     minutes.end();
+    leavePlace(id);
     server?.close();
   }
 }

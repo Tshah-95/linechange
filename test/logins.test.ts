@@ -222,7 +222,7 @@ describe("before a run", () => {
     });
     await runAgent(worker, {});
     expect(asked).toBe(1);
-    configure({ models, prices: {} });
+    configure({ models });
   });
 
   it("only logins that are there are counted", () => {
