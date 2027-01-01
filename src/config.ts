@@ -54,6 +54,8 @@ export type Limit = Most & Partial<Record<Provider, Most>>;
 export type Config = {
   /** Where runs and workflow steps are kept. What agents read can be private, so it stays here. */
   folder: string;
+  /** How many days a run is kept after anything last happened in it. */
+  keepDays: number | "forever";
   /** Which logins are resting, who is at work and what was used; and the homes Codex agents run in. */
   state: string;
   /** Your own logins: subscriptions by folder, or API keys. A run whose login reaches its limit goes on
@@ -118,6 +120,7 @@ export const machineFile = () => join(ourHome(), "settings.toml");
 
 const usual = (): Config => ({
   folder: ourHome(),
+  keepDays: 30,
   state: join(ourHome(), "state"),
   logins: { claude: [home(".claude")], codex: [home(".codex")], atOnce: 15, spread: "even" },
   limits: { eachWorkflow: {}, workflows: {} },

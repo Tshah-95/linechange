@@ -21,6 +21,7 @@ export {
 export type { AgentEvent } from "./events.js";
 export { limitsInUse, loginUse, type Use } from "./ledger.js";
 export { LoginLimited, loginsOf, NoLogin } from "./logins.js";
+export { pausedNow, pauseWork, playWork } from "./paused.js";
 export { PRICES } from "./price.js";
 export { type AgentRun, type RunOptions, RunOver, runAgent } from "./run.js";
 export { readSettings, type Settings } from "./settings.js";

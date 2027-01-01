@@ -30,6 +30,8 @@ create index if not exists begun_at on begun (at);
 create table if not exists used (run text not null, workflow text not null, provider text not null, at real not null, dollars real not null) strict;
 create index if not exists used_at on used (at);
 create index if not exists used_run on used (run);
+create table if not exists held (what text primary key, at real not null) strict;
+create table if not exists cleaned (n integer primary key check (n = 1), at real not null) strict;
 `;
 
 /** Node 22 warns that its SQLite is new each time it is loaded, which is nothing a person can act on. */
@@ -44,7 +46,7 @@ function sqlite() {
 }
 
 const open = new Map<string, DatabaseSync>();
-function db(): DatabaseSync {
+export function db(): DatabaseSync {
   const { state } = config();
   let one = open.get(state);
   if (!one) {
@@ -143,6 +145,25 @@ export const restLogin = (login: string, until: number, out: boolean) =>
   db()
     .prepare("insert or replace into rests values (?, ?, ?)")
     .run(login, until, out ? 1 : 0);
+
+/** Agents at work now, as this machine's workers say. */
+export const runsAtWork = () =>
+  (
+    db().prepare("select run, workflow, login from places order by rowid").all() as {
+      run: string;
+      workflow: string;
+      login: string;
+    }[]
+  ).map(({ run, ...rest }) => ({ id: run, ...rest }));
+
+/** Whether nobody has cleaned up for this long. Whoever is told so is the one to do it. */
+export const cleaningIsDue = (every: number): boolean =>
+  alone((d) => {
+    const last = d.prepare("select at from cleaned").get() as { at: number } | undefined;
+    if (last && Date.now() - last.at < every) return false;
+    d.prepare("insert or replace into cleaned values (1, ?)").run(Date.now());
+    return true;
+  });
 
 // --- Limits over time
 

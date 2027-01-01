@@ -1,10 +1,19 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { rulesFor } from "./access.js";
 import type { Agent } from "./agent.js";
 import { askClaude } from "./claude.js";
+import { cleanNowAndThen, PAUSED, type PausedRun } from "./clean.js";
 import { askCodex } from "./codex.js";
 import { config, type Effort, type Grade, type Provider, runsFolder } from "./config.js";
 import type { AgentEvent, Answer, Job } from "./events.js";
@@ -29,6 +38,7 @@ import {
 } from "./logins.js";
 import { dropMark, type Mark, readMark, thisWorker, writeMark } from "./mark.js";
 import { NPX, realPath } from "./paths.js";
+import { isPaused, LOOK_MS, Paused, played } from "./paused.js";
 import { rateOf, type Spent, spent } from "./price.js";
 import { stopAll, Watched } from "./processes.js";
 import { isSandboxed } from "./sandbox.js";
@@ -52,8 +62,10 @@ export type RunOptions = {
   /** A file that says where an unfinished run got to. Given one that is there, the run goes on from it. */
   mark?: string;
   /** What its limits are counted under, where a workflow started it: the workflow's name, and its own in
-   * the ledger. */
-  counted?: { run: string; workflow: string };
+   * the ledger. `of` is that run of the workflow, which a person can pause. */
+  counted?: { run: string; workflow: string; of?: string };
+  /** Throw `Paused` when it is paused, for whoever gave the `mark` to ask again. Otherwise it waits here. */
+  leaves?: boolean;
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
 };
@@ -94,6 +106,8 @@ const FULL_MS = 2_000;
 const AGAIN = {
   stopped:
     "Your process was stopped while you worked, and has been started again. If a command was running, it may have done part of its work, or finished it: look before you repeat it.",
+  paused:
+    "Your work was paused for a while, and goes on now. If a command was running, it may have done part of its work, or finished it: look before you repeat it.",
   limit: "Your work was moved to another account, and nothing you did is lost.",
 };
 const goOn = (why: keyof typeof AGAIN) =>
@@ -161,6 +175,7 @@ export async function runAgent<In, Out>(
   }
   const input = agent.input.parse(given);
   const { resume } = options;
+  cleanNowAndThen();
   const old = options.mark ? readMark(options.mark) : null;
   if (old) {
     // Its worker is gone, but the agent itself may not be.
@@ -178,6 +193,10 @@ export async function runAgent<In, Out>(
   mkdirSync(own, { recursive: true, mode: 0o700 });
   mkdirSync(kept, { recursive: true, mode: 0o700 });
   const folder = realPath(own);
+  // An earlier run's folder is in use again, and is not old.
+  if (resume) utimesSync(folder, new Date(), new Date());
+  const wasPaused = existsSync(join(kept, PAUSED));
+  rmSync(join(kept, PAUSED), { force: true });
   const mark: Mark = {
     agent: agent.name,
     id,
@@ -213,7 +232,8 @@ export async function runAgent<In, Out>(
   };
   noted();
 
-  const { workflow = "", run: counted = id } = options.counted ?? {};
+  const { workflow = "", run: counted = id, of = "" } = options.counted ?? {};
+  const names = [id, counted, workflow, of].filter(Boolean);
   const about: About = { run: counted, workflow, provider: on };
   // A step of a workflow has waited for its turn before this, and goes straight on.
   while (mayBegin(about) !== null) await turnOf(about, options.signal);
@@ -276,8 +296,42 @@ export async function runAgent<In, Out>(
       rules: rulesFor(agent.access?.(input) ?? {}, folder),
     });
 
-  /** One turn, on whichever login can take it, however many that needs. */
+  /** Until it is played again. Nothing of it runs, and its minutes stand still. */
+  const waitForPlay = async () => {
+    onEvent({ type: "paused" });
+    leavePlace(id);
+    keep(PAUSED, { names, session: mark.session } satisfies PausedRun);
+    if (options.leaves) throw new Paused(names);
+    minutes.hold();
+    await played(names, signal).finally(() => {
+      minutes.go();
+      rmSync(join(kept, PAUSED), { force: true });
+    });
+    onEvent({ type: "goes on", why: "it was paused" });
+  };
+
+  /** One turn, on whichever login can take it, however many that needs, and over every pause. */
   const ask = async (prompt: string): Promise<Answer> => {
+    let say = prompt;
+    for (;;) {
+      if (isPaused(names)) await waitForPlay();
+      const pausing = new AbortController();
+      const look = setInterval(() => {
+        if (isPaused(names)) pausing.abort(new Paused(names));
+      }, LOOK_MS);
+      try {
+        return await askOnce(say, AbortSignal.any([signal, pausing.signal]));
+      } catch (error) {
+        if (!pausing.signal.aborted || signal.aborted) throw error;
+        // What it did is kept. If that was nothing, it hears the same words again.
+        session = mark.session ?? resume?.run.session ?? null;
+        if (mark.session) say = goOn("paused");
+      } finally {
+        clearInterval(look);
+      }
+    }
+  };
+  const askOnce = async (prompt: string, signal: AbortSignal): Promise<Answer> => {
     let say = prompt;
     let full = false;
     for (;;) {
@@ -383,9 +437,13 @@ export async function runAgent<In, Out>(
     if (old)
       onEvent({
         type: "goes on",
-        why: old.session ? "its worker stopped" : "nothing was done yet",
+        why: wasPaused
+          ? "it was paused"
+          : old.session
+            ? "its worker stopped"
+            : "nothing was done yet",
       });
-    let answer = await ask(old?.session ? goOn("stopped") : first);
+    let answer = await ask(old?.session ? goOn(wasPaused ? "paused" : "stopped") : first);
     let fits = agent.output.safeParse(answer.output);
     for (let i = 0; !fits.success && i < config().steps.repairs; i++) {
       answer = await ask(
@@ -412,6 +470,12 @@ export async function runAgent<In, Out>(
     return run;
   } catch (error) {
     if (taken()) throw error;
+    if (error instanceof Paused) {
+      // It did not die, so this does not count as one of its starts.
+      mark.starts--;
+      noteMinutes();
+      throw error;
+    }
     keep("result.json", {
       ...header,
       login: mark.login,

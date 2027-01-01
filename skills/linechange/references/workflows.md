@@ -155,6 +155,7 @@ console.log(await answer());
 
 - One worker can take everything. With `takes: "code"` in one and `takes: "agents"` in others, long agents never hold up the workflow's own steps.
 - `stop(hatchet, id)` ends a workflow and every agent it started. Cancelling in Hatchet's dashboard leaves the agents running.
+- `npx linechange pause <id>` stops a workflow where it is, with every agent it started, and `play <id>` lets it go on. With the workflow's name it is every run of it, and with no name everything. Run it in the project's folder, so that it reads the project's settings. In code: `pauseWork(id)`, `playWork(id)` and `pausedNow()`, from `linechange`.
 - `connect("v2-")` puts a name in front of everything, so two versions of a workflow can run side by side.
 - After changing an agent or a workflow, restart its workers.
 - Each Claude agent is a process of about 180 MB.

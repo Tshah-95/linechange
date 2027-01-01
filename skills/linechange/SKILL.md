@@ -56,6 +56,7 @@ One agent, or a few started from one script, needs no workflow engine. Don't set
 ## When something fails
 
 - **A login problem, or an agent that won't start:** `npx linechange doctor`. It says what to do.
+- **The person wants their machine or logins back for a while:** `npx linechange pause` stops every agent, and `npx linechange play` lets them go on from where they were. `npx linechange runs` shows both.
 - **An agent did the wrong thing:** read its folder, `~/.linechange/runs/<agent>/<run>/`. `events.jsonl` is everything it did, `run.json` what it was given, `result.json` how it ended.
 - **"An agent was given a path that is not there":** `access` names a file or folder that doesn't exist.
 - **An agent can't see a file:** that is on purpose. It sees only what its `access` names. Add the folder; don't widen it to the home folder.

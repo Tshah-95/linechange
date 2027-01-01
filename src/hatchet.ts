@@ -11,11 +11,13 @@ import {
 } from "@hatchet-dev/typescript-sdk/v1/index.js";
 import { z } from "zod";
 import type { Agent } from "./agent.js";
+import { cleanNowAndThen } from "./clean.js";
 import { config, type Effort, type Grade, type Provider, stepsFolder } from "./config.js";
-import { type About, limitOf, mayBegin, turnOf } from "./ledger.js";
+import { limitOf, mayBegin, turnOf } from "./ledger.js";
 import { NoLogin, placesOf } from "./logins.js";
 import { dropMark, sweep } from "./mark.js";
 import { WINDOWS, writeWhole } from "./paths.js";
+import { isPaused, Paused, played } from "./paused.js";
 import { Watched } from "./processes.js";
 import { type AgentRun, RunOver, runAgent } from "./run.js";
 
@@ -223,6 +225,8 @@ async function beganAt(hatchet: Hatchet, id: string): Promise<Date> {
  * limit that is changed holds from the next step on, with no worker started again. */
 type Counted = {
   workflow: string;
+  /** This run of the workflow. */
+  of?: string;
   /** Its name in the ledger, where it was asked for before and had to wait. */
   asked?: string;
   most: { part: number; workflow: number; workflowOn: number; on: number; all: number };
@@ -250,9 +254,10 @@ const shared = (name: string, expression: string, most: keyof Counted["most"]) =
   limitStrategy: ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN,
 });
 
-/** What a step answers when its workflow, or all of them, has had its share for now. It gives its place
- * back, and its workflow asks for it again when its turn comes. */
-type Later = { later: string };
+/** What a step answers when its workflow, or all of them, has had its share for now, or when it is paused,
+ * under one of the names in `paused`. It gives its place back, and its workflow asks for it again when its turn
+ * comes. */
+type Later = { later: string; paused?: string[] };
 
 function taskOf(hatchet: Hatchet, agent: Agent<Json, Json>, options: AgentOptions) {
   return hatchet.task<Json, Json>({
@@ -277,14 +282,18 @@ function taskOf(hatchet: Hatchet, agent: Agent<Json, Json>, options: AgentOption
     ],
     backoff: { factor: 4, maxSeconds: 1800 },
     fn: async (step: Step<Json> & Counted, ctx): Promise<AgentRun<Json> | Later> => {
-      const { input, part: _, most: __, workflow, asked, ...chosen } = step;
+      const { input, part: _, most: __, workflow, of, asked, ...chosen } = step;
+      // The same each time it is asked for, so that a run that was paused is found by it.
       const run = asked ?? ctx.taskRunExternalId();
       const provider = chosen.on ?? agent.on;
+      const paused = [run, workflow, of ?? ""].filter(Boolean);
+      if (isPaused(paused)) return { later: run, paused };
       if (mayBegin({ run, workflow, provider }) !== null) return { later: run };
-      return once(ctx.taskRunExternalId(), ctx.abortController.signal, (signal, mark) =>
+      return once<AgentRun<Json> | Later>(run, ctx.abortController.signal, (signal, mark) =>
         runAgent(agent, input, {
           ...chosen,
-          counted: { run, workflow },
+          counted: { run, workflow, of },
+          leaves: true,
           signal,
           mark,
           onEvent: (event) => {
@@ -292,6 +301,7 @@ function taskOf(hatchet: Hatchet, agent: Agent<Json, Json>, options: AgentOption
           },
         }),
       ).catch((error) => {
+        if (error instanceof Paused) return { later: run, paused: error.names };
         if (error instanceof RunOver || error instanceof NoLogin)
           throw new NonRetryableError(`${agent.name}: ${error.message}`);
         throw error;
@@ -344,7 +354,7 @@ export class Flow {
         // `on`, `part` and those after are what the engine counts by, so all are always there.
         {
           ...{ input, grade, effort, resume, on, part: part ?? this.id },
-          ...{ workflow, asked, most: mostOf(workflow, on, aPart) },
+          ...{ workflow, of: this.id, asked, most: mostOf(workflow, on, aPart) },
         },
         { priority: PRIORITY[stage], key: again ? `${key}~${again}` : key },
       );
@@ -353,8 +363,9 @@ export class Flow {
         return run;
       }
       asked = run.later;
-      const about: About = { run: asked, workflow, provider: on };
-      await turnOf(about, this.ctx.abortController?.signal);
+      const signal = this.ctx.abortController?.signal;
+      if (run.paused) await played(run.paused, signal);
+      else await turnOf({ run: asked, workflow, provider: on }, signal);
     }
   }
 
@@ -427,9 +438,12 @@ export class Flow {
     return { done, failed };
   }
 
-  /** Runs a step that is code. */
+  /** Runs a step that is code. One that has begun is not paused; the next waits. */
   code<In, Out>({ task }: CodeTask<In, Out>, input: In): Promise<Out> {
-    return this.ctx.runChild<Json, Json>(task, input, { key: this.#key() }) as Promise<Out>;
+    const key = this.#key();
+    const run = () => this.ctx.runChild<Json, Json>(task, input, { key }) as Promise<Out>;
+    const names = [this.workflow, this.id];
+    return isPaused(names) ? played(names, this.ctx.abortController?.signal).then(run) : run();
   }
 
   /** Waits until somebody tells of this event, with `tell`, and gives what they said; null once `within` is
@@ -646,6 +660,7 @@ export async function work(
       Watched.endAll();
       process.exit(0);
     });
+  cleanNowAndThen();
   const { flows, codes, agents } = bind(hatchet, workflows);
   const worker = await hatchet.worker(name, {
     workflows: [

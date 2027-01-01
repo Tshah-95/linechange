@@ -74,6 +74,7 @@ const shape = (path: z.ZodType<string>) => {
   return z
     .strictObject({
       folder: path,
+      keepDays: z.union([count, z.literal("forever")], 'a number of days, or "forever"'),
       state: path,
       logins: z
         .strictObject({

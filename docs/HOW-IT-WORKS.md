@@ -27,6 +27,23 @@ In a workflow this happens by itself. With `runAgent` alone, give it a `mark`, a
 
 Every process an agent starts is stopped when its run ends. A command begun in the last second before a hard kill can be missed.
 
+## When you pause it
+
+`npx linechange pause` stops every agent on the machine within a few seconds. Add a name to pause less: a workflow's name, one run of it by its id, or one agent's run. `npx linechange runs` lists what is at work and what is paused, and `npx linechange play` lets it go on.
+
+A paused agent has no process. It gives its login's place to others, and its minutes stand still. When it goes on, it has the same conversation and folder, and is told that it was paused. In a workflow, a step of code that has begun finishes, and the next one waits.
+
+- The pause is written down, so it holds when a worker or the machine restarts.
+- The action it was in the middle of can be done twice, as after a crash.
+- After a long pause its first call costs more, since the provider's cache of its conversation is gone.
+- A workflow's own time goes on, a week unless you set `workflow_time`. And Claude deletes conversations after a while: 30 days unless `cleanupPeriodDays` in Claude's settings says otherwise. An agent can't go on without its conversation.
+
+## When a run gets old
+
+Runs are deleted 30 days after anything last happened in them, with the answers their workflow kept and Codex's conversations. Set `keep_days` to another number, or to `"forever"`. A run that is at work or paused stays. linechange looks once a day, when something starts.
+
+Claude's conversations are in Claude's own folders, and Claude deletes those itself.
+
 ## When its memory fills up
 
 The provider cuts the conversation down to a summary: Claude near 370,000 tokens, Codex near 450,000 on its larger models (January 2027). Each time is a `compacts` line in `events.jsonl`. The instructions and the folder stay, and what the agent only meant to remember may not. linechange adds nothing to the prompt about this. For long work, tell the agent in `instructions` to keep notes in its folder.

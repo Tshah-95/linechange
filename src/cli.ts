@@ -13,11 +13,13 @@ import {
   usualFolder,
 } from "./accounts.js";
 import { check } from "./check.js";
+import { runsKept, runsPaused } from "./clean.js";
 import { config, configure, machineFile, type Provider, rereadMachine } from "./config.js";
-import { loginUse, restLogin } from "./ledger.js";
+import { loginUse, restLogin, runsAtWork } from "./ledger.js";
 import { DEVELOPER_MODE, loginsOf, mayLink } from "./logins.js";
 import { addFolders, foldersIn, turnSandboxOff } from "./machine.js";
 import { fromHome, NPX, short, WINDOWS } from "./paths.js";
+import { pausedNow, pauseWork, playWork } from "./paused.js";
 import { installing, type Sandbox, sandbox } from "./sandbox.js";
 
 // `linechange`: gets a machine ready and says what is wrong with it. It is as much for a person's own coding
@@ -38,6 +40,10 @@ const HELP = `linechange: Claude and Codex agents on your own subscriptions
   linechange login codex [name]
   linechange doctor                   Each login's account, plan and state, and how to mend what is wrong
   linechange check [claude|codex]     Prove that an agent here reaches what it is given and nothing else
+  linechange runs                     The agents at work, and what is paused
+  linechange pause [name]             Stop agents where they are: one by its run, a workflow by its name or its
+                                      run, or everything. They use no memory until they are played
+  linechange play [name]              Let what was paused under that name go on, or everything
 
 setup
   --yes                Install what is missing without asking
@@ -47,7 +53,7 @@ setup
 login
   --device             Codex: sign in with a code, for a machine without a browser
   --again              Sign in once more, also where it is signed in
-doctor
+doctor, runs
   --json
 check
   --login <name>       Keep to one login
@@ -424,6 +430,45 @@ async function setup(options: {
   return left.length || !proven ? 1 : 0;
 }
 
+// --- Agents at work
+
+async function runs(json: boolean): Promise<number> {
+  const [kept, stopped] = [await runsKept(), await runsPaused()];
+  const agentOf = new Map(kept.map(({ id, agent }) => [id, agent]));
+  const atWork = runsAtWork().map((run) => ({ agent: agentOf.get(run.id) ?? "", ...run }));
+  const paused = pausedNow();
+  if (json) {
+    say(
+      JSON.stringify({ atWork, paused, stopped: stopped.map(({ id, agent }) => ({ id, agent })) }),
+    );
+    return 0;
+  }
+  say(bold(`At work: ${atWork.length}`));
+  for (const { id, agent, workflow, login } of atWork)
+    say(`  ${id}  ${agent}${workflow ? ` for ${workflow}` : ""}  ${dim(short(login))}`);
+  if (!paused.length) return 0;
+  say(bold("Paused"));
+  for (const { what, since } of paused)
+    say(`  ${what ?? "everything"}  ${dim(`since ${new Date(since).toLocaleString()}`)}`);
+  for (const { id, agent } of stopped) say(`  ${id}  ${agent}  ${dim("waits to go on")}`);
+  return 0;
+}
+
+function pauseThem(what?: string): number {
+  pauseWork(what);
+  say(`${good}  ${what ?? "Everything"} is paused. Agents at work stop within a few seconds.`);
+  say(dim(`   To go on: ${US} play${what ? ` ${what}` : ""}`));
+  return 0;
+}
+function playThem(what?: string): number {
+  const was = playWork(what);
+  const left = pausedNow().map((one) => one.what ?? "everything");
+  if (!was) throw new Wrong(`${what ?? "Nothing"} is ${what ? "not " : ""}paused.`);
+  say(`${good}  ${what ?? "Everything"} goes on.`);
+  if (left.length) say(`${maybe}  Still paused: ${left.join(", ")}`);
+  return 0;
+}
+
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -449,6 +494,12 @@ async function main(): Promise<number> {
       return login(provider(rest[0]), rest[1], !!values.device, !!values.again);
     case "doctor":
       return doctor(!!values.json);
+    case "runs":
+      return runs(!!values.json);
+    case "pause":
+      return pauseThem(rest[0]);
+    case "play":
+      return playThem(rest[0]);
     case "check": {
       const on = rest[0]
         ? [provider(rest[0])]
