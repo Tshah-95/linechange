@@ -1,15 +1,18 @@
 # Windows
 
-linechange is made to run on Windows itself, without a sandbox. This is new, and no real agent has run there yet. Claude's does not run there, and Codex's has [open reports](https://github.com/openai/codex/issues/65402) of agents reading folders they were denied. So an agent's commands can reach everything you can: read [what that means](HOW-IT-WORKS.md#without-a-sandbox) first.
+linechange runs on Windows itself, without a sandbox. This is new: on one Windows 10 machine, agents on both providers passed `check`, went on after their worker was killed, and ran a workflow with checks. Claude's does not run there, and Codex's has [open reports](https://github.com/openai/codex/issues/65402) of agents reading folders they were denied. So an agent's commands can reach everything you can: read [what that means](HOW-IT-WORKS.md#without-a-sandbox) first.
 
 ```powershell
-npx linechange setup --no-sandbox
+npx.cmd linechange setup --no-sandbox
 ```
+
+Type `npx.cmd`, since Windows keeps PowerShell from running plain `npx` until its script policy is changed.
 
 | You need | Why |
 | --- | --- |
 | Developer Mode (Settings, System, For developers), for Codex | Codex agents share your sign-in through a link to it, and Windows lets a program make one only then. An API key needs none |
 | [Git for Windows](https://git-scm.com/downloads/win), if you like | It gives Claude a Bash shell beside PowerShell |
+| A [Hatchet](https://docs.hatchet.run) engine, for workflows | Its engine without Docker has no Windows version. Use Docker Desktop, or an engine on another machine |
 
 ## With a sandbox: WSL2
 

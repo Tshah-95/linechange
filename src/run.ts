@@ -28,7 +28,7 @@ import {
   SignedOut,
 } from "./logins.js";
 import { dropMark, type Mark, readMark, thisWorker, writeMark } from "./mark.js";
-import { realPath } from "./paths.js";
+import { NPX, realPath } from "./paths.js";
 import { rateOf, type Spent, spent } from "./price.js";
 import { stopAll, Watched } from "./processes.js";
 import { isSandboxed } from "./sandbox.js";
@@ -156,7 +156,7 @@ export async function runAgent<In, Out>(
       throw new RunOver(`${agent.name} must be sandboxed, and the sandbox is off here.`);
     if (config().sandbox !== "off")
       throw new RunOver(
-        'There is no sandbox on Windows yet, so an agent\'s commands would reach everything you can. To run it all the same, put `sandbox = "off"` in the settings, or run `npx linechange setup --no-sandbox`.',
+        `There is no sandbox on Windows yet, so an agent's commands would reach everything you can. To run it all the same, put \`sandbox = "off"\` in the settings, or run \`${NPX} linechange setup --no-sandbox\`.`,
       );
   }
   const input = agent.input.parse(given);

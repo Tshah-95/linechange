@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { config, type Open, type Provider } from "./config.js";
 import { type Desk, restLogin, takePlace } from "./ledger.js";
-import { putInPlace, WINDOWS } from "./paths.js";
+import { NPX, putInPlace, WINDOWS } from "./paths.js";
 
 // The logins agents run on: your own, each signed in by its provider's own command. Which one an agent
 // gets is `spread` in the config. A run stays on one login while it can; one that is refused rests until
@@ -141,8 +141,8 @@ export function nextLogin(
     if (!resting.length)
       throw new NoLogin(
         all.length
-          ? `Nobody is signed in to ${provider} here (${all.map((l) => l.name).join(", ")}). \`npx linechange doctor\` says how to sign in.`
-          : `There is no ${provider} login here${loginsOf(provider).length ? " that it may use" : ""}. Sign in with \`npx linechange login ${provider}\`.`,
+          ? `Nobody is signed in to ${provider} here (${all.map((l) => l.name).join(", ")}). \`${NPX} linechange doctor\` says how to sign in.`
+          : `There is no ${provider} login here${loginsOf(provider).length ? " that it may use" : ""}. Sign in with \`${NPX} linechange login ${provider}\`.`,
       );
     const until = Math.min(...resting.map((l) => desk.rest(l.path)?.until ?? 0));
     throw new LoginLimited(`Every ${provider} login`, until, false);

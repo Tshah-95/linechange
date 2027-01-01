@@ -11,7 +11,7 @@ The `linechange` command does the setup. Use it instead of working the steps out
 
 ## Set up
 
-Needs Node 22.18 or later (or Bun 1.4 or later), on macOS, Linux or Windows. Windows has no sandbox yet: ask the person before `npx linechange setup --no-sandbox`, since an agent's commands can then reach everything they can.
+Needs Node 22.18 or later (or Bun 1.4 or later), on macOS, Linux or Windows. Windows has no sandbox yet: there, type `npx.cmd` for `npx`, and ask the person before `setup --no-sandbox`, since an agent's commands can then reach everything they can.
 
 1. **Add it to the project.** In a new folder run `npm init -y && npm pkg set type=module` first. Then `npm install linechange zod`.
 2. **See what is there:** `npx linechange doctor`. It lists every login with its account and plan, and the command that fixes each problem. `--json` gives the same as data.

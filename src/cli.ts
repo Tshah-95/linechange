@@ -17,7 +17,7 @@ import { config, configure, machineFile, type Provider, rereadMachine } from "./
 import { loginUse, restLogin } from "./ledger.js";
 import { DEVELOPER_MODE, loginsOf, mayLink } from "./logins.js";
 import { addFolders, foldersIn, turnSandboxOff } from "./machine.js";
-import { fromHome, short, WINDOWS } from "./paths.js";
+import { fromHome, NPX, short, WINDOWS } from "./paths.js";
 import { installing, type Sandbox, sandbox } from "./sandbox.js";
 
 // `linechange`: gets a machine ready and says what is wrong with it. It is as much for a person's own coding
@@ -29,7 +29,7 @@ const LABEL = { claude: "Claude", codex: "Codex" };
 const US = process.env.npm_config_user_agent?.startsWith("bun")
   ? "bunx linechange"
   : process.env.npm_command === "exec"
-    ? "npx linechange"
+    ? `${NPX} linechange`
     : "linechange";
 const HELP = `linechange: Claude and Codex agents on your own subscriptions
 

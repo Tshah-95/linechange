@@ -5,6 +5,10 @@ import { homedir } from "node:os";
 
 export const WINDOWS = process.platform === "win32";
 
+/** What runs a command of a package. Windows lets PowerShell run no scripts until somebody changes that,
+ * and its `npx` is one. */
+export const NPX = WINDOWS ? "npx.cmd" : "npx";
+
 /** Where a path really is. Only the system's own answer puts a whole name in place of one Windows has
  * shortened, such as `RUNNER~1`. */
 export const realPath = (path: string) =>
