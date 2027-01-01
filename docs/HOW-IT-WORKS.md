@@ -45,7 +45,7 @@ Your own tools run in your process, outside the sandbox. That is the safer way t
 
 The sandbox stops mistakes. It is not a wall against an attacker, so don't give an agent that reads hostile pages anything worth stealing.
 
-`npx linechange check` proves this on your machine. It has a small agent try thirteen things it should and shouldn't be able to do, and judges by the files left behind, not by what the agent says. Run it again after updating.
+`npx linechange check` proves this on your machine. It has a small agent try fourteen things it should and shouldn't be able to do, and judges by the files left behind, not by what the agent says. Run it again after updating.
 
 ### Without a sandbox
 

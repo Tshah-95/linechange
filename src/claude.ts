@@ -80,9 +80,10 @@ export async function askClaude(job: Job): Promise<Answer> {
               ]
             : []),
         ],
+        // From the root: without the slashes a rule covers the folder it works in and no other.
         disallowedTools: [
-          "Read(**/.env)",
-          "Read(**/.env.*)",
+          "Read(//**/.env)",
+          "Read(//**/.env.*)",
           ...rules.deny.flatMap((p) => [`Read(${under(p)})`, `Edit(${under(p)})`]),
         ],
         permissionMode: "dontAsk",
