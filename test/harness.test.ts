@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -11,7 +12,7 @@ import { added, codexCompactions } from "../src/compactions.js";
 import { config } from "../src/config.js";
 import { once } from "../src/hatchet.js";
 import { claudeCalls, codexCalls, PRICES, priceOf, rateOf } from "../src/price.js";
-import { family, parse, parseStat, parseWindows } from "../src/processes.js";
+import { areThere, family, me, parse, parseStat, parseWindows, Watched } from "../src/processes.js";
 import { outputSchema } from "../src/schema.js";
 
 // What costs nothing to check. Whether an agent is really held to its folders is proven on a
@@ -212,6 +213,25 @@ describe("a run's processes", () => {
 
   it("are not another's that was given the same number since", () => {
     expect(family(rows, [{ pid: 10, began: "Wed Dec 30 01:00:00 2026" }])).toEqual([]);
+  });
+
+  it("are found and stopped on this machine, with what they started", async () => {
+    const waits = "setInterval(() => {}, 1000)";
+    const child = spawn(process.execPath, [
+      "-e",
+      `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(waits)}]); ${waits}`,
+    ]);
+    let seen = [me()];
+    const watched = new Watched((procs) => {
+      seen = procs;
+    });
+    watched.add(child.pid);
+    await expect.poll(() => seen.length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+    const were = seen;
+    expect(were.map((p) => p.pid)).toContain(child.pid);
+    expect(watched.end()).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => areThere(were), { timeout: 10_000, interval: 500 }).toEqual([]);
+    expect(areThere([me()])).toEqual([me()]);
   });
 
   it("on Windows are not those of whoever had a parent's number before", () => {
