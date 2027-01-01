@@ -12,7 +12,7 @@ Type `npx.cmd`, since Windows keeps PowerShell from running plain `npx` until it
 | --- | --- |
 | Developer Mode (search Settings for "developer"), for Codex | Codex agents share your sign-in through a link to it, and Windows lets a program make one only then. An API key needs none |
 | [Git for Windows](https://git-scm.com/downloads/win), if you like | It gives Claude a Bash shell beside PowerShell |
-| A [Hatchet](https://docs.hatchet.run) engine, for workflows | Its engine without Docker has no Windows version. Use Docker Desktop, or an engine on another machine |
+| [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/), for workflows | The [Hatchet](https://docs.hatchet.run) engine they run on needs it here. [How to start one](../skills/linechange/references/workflows.md#start-an-engine). Agents by themselves need none |
 
 ## With a sandbox: WSL2
 

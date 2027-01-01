@@ -17,6 +17,17 @@ npm install @hatchet-dev/typescript-sdk
 
 `HATCHET_CLIENT_TOKEN` has to be set in every shell that starts a worker or a workflow. An engine on this machine without TLS also needs `HATCHET_CLIENT_TLS_STRATEGY=none`. Check both after the `eval`.
 
+On Windows, have the person install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) and start it. Then, in PowerShell:
+
+```powershell
+npm.cmd install -g @hatchet-dev/cli
+hatchet.cmd server start
+hatchet.cmd profile env --name local --no-export | Out-File -Encoding ascii hatchet.env
+npm.cmd install @hatchet-dev/typescript-sdk
+```
+
+`hatchet.env` holds the token, so keep it out of git. Start each worker and workflow with it: `node --env-file=hatchet.env worker.js`. If the engine has no TLS, the file also needs the line `HATCHET_CLIENT_TLS_STRATEGY=none`.
+
 ## Write one
 
 This writes an outline of each document, and a second agent, on the other provider, checks it:
