@@ -96,8 +96,8 @@ describe("a run whose login reaches its limit", () => {
       acts(job);
       says(job, `part ${n}`);
       // The first is open again by the time the second gives out.
-      if (n === 2) await new Promise((done) => setTimeout(done, 350));
-      throw new LoginLimited(job.login.name, Date.now() + (n === 1 ? 300 : 3_600_000), true);
+      if (n === 2) await new Promise((done) => setTimeout(done, 1550));
+      throw new LoginLimited(job.login.name, Date.now() + (n === 1 ? 1500 : 3_600_000), true);
     };
     const run = await runAgent(worker, {});
     expect(run.login).toBe("work");
@@ -172,9 +172,9 @@ describe("an API key", () => {
       if (asked.length === 4) return answer;
       acts(job);
       says(job, `part ${asked.length}`);
-      if (asked.length === 1) throw new LoginLimited(job.login.name, Date.now() + 300, true);
+      if (asked.length === 1) throw new LoginLimited(job.login.name, Date.now() + 2000, true);
       // An answer that does not fit brings it round again: on the key, and then after the rest.
-      if (asked.length === 3) await new Promise((done) => setTimeout(done, 350));
+      if (asked.length === 3) await new Promise((done) => setTimeout(done, 2050));
       return { session: "s1", output: {} };
     };
     const run = await runAgent(worker, {});

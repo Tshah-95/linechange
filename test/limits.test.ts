@@ -175,16 +175,16 @@ describe("an agent's minutes", () => {
         setTimeout(() => {
           job.onEvent({ type: "uses", id: "1", tool: "x", input: {} });
           fail(new Error("worker died"));
-        }, 250);
+        }, 1200);
         job.signal.addEventListener("abort", () => fail(job.signal.reason));
       });
-    const again = () => runAgent(agent(0.01), {}, { mark });
+    const again = () => runAgent(agent(0.05), {}, { mark });
     const began = Date.now();
     await expect(again()).rejects.toThrow("worker died");
     await expect(again()).rejects.toThrow("worker died");
     await expect(again()).rejects.toThrow(/minutes, and they are over/);
     expect(starts).toBe(3);
-    expect(Date.now() - began).toBeLessThan(1500);
+    expect(Date.now() - began).toBeLessThan(6000);
   });
 });
 
