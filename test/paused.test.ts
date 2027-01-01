@@ -104,6 +104,23 @@ describe("an agent that is paused", () => {
     expect(asked[1]).toMatchObject({ session: undefined, prompt: "Do it." });
   });
 
+  it("is said to have been paused also when it is played before it has stopped", async () => {
+    let n = 0;
+    PROVIDERS.claude = (job) => {
+      if (n++) return Promise.resolve(answer);
+      acts(job);
+      pauseWork();
+      return new Promise((_, fail) =>
+        job.signal.addEventListener("abort", () => {
+          playWork();
+          setTimeout(() => fail(job.signal.reason), 50);
+        }),
+      );
+    };
+    const why = eventsOf(await runAgent(worker, {})).map((e) => e.why ?? e.type);
+    expect(why).toEqual(["uses", "paused", "it was paused"]);
+  });
+
   it("does not begin while everything is paused, and can still be cancelled", async () => {
     const asked = stopsOnce();
     pauseWork();

@@ -313,8 +313,11 @@ export async function runAgent<In, Out>(
   /** One turn, on whichever login can take it, however many that needs, and over every pause. */
   const ask = async (prompt: string): Promise<Answer> => {
     let say = prompt;
+    // Also where it was played again before the agent had stopped.
+    let stopped = false;
     for (;;) {
-      if (isPaused(names)) await waitForPlay();
+      if (stopped || isPaused(names)) await waitForPlay();
+      stopped = false;
       const pausing = new AbortController();
       const look = setInterval(() => {
         if (isPaused(names)) pausing.abort(new Paused(names));
@@ -323,6 +326,7 @@ export async function runAgent<In, Out>(
         return await askOnce(say, AbortSignal.any([signal, pausing.signal]));
       } catch (error) {
         if (!pausing.signal.aborted || signal.aborted) throw error;
+        stopped = true;
         // What it did is kept. If that was nothing, it hears the same words again.
         session = mark.session ?? resume?.run.session ?? null;
         if (mark.session) say = goOn("paused");
