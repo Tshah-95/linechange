@@ -226,7 +226,7 @@ claude = "claude-new"
     expect(now.models).toEqual({ ...models, best: { ...models.best, claude: "claude-new" } });
     expect(now.steps).toEqual(steps);
     // What is closed stays closed.
-    expect(now.hide).toEqual(expect.arrayContaining([homedir(), resolve("/data")]));
+    expect(now.hide).toEqual(expect.arrayContaining([homedir(), resolve(root, "/data")]));
   });
 
   it("is refused where a name or a value is wrong, and says where", () => {
