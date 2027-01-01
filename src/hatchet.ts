@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ConcurrencyLimitStrategy,
@@ -13,6 +13,7 @@ import { config, type Effort, type Grade, type Provider, stepsFolder } from "./c
 import { type About, limitOf, mayBegin, turnOf } from "./ledger.js";
 import { NoLogin, placesOf } from "./logins.js";
 import { dropMark, sweep } from "./mark.js";
+import { WINDOWS, writeWhole } from "./paths.js";
 import { Watched } from "./processes.js";
 import { type AgentRun, RunOver, runAgent } from "./run.js";
 
@@ -90,8 +91,7 @@ export async function once<T>(
     const run = start(stop.signal, mark)
       .then((answer) => {
         mkdirSync(kept, { recursive: true, mode: 0o700 });
-        writeFileSync(`${file}.part`, JSON.stringify(answer));
-        renameSync(`${file}.part`, file);
+        writeWhole(file, JSON.stringify(answer));
         dropMark(mark);
         return answer;
       })
@@ -510,7 +510,12 @@ export async function work(
     console.log(`stopped ${swept.processes} processes left by ${swept.runs} runs`);
   // Before Hatchet's own handlers, which would wait for every agent to finish. An agent stopped here
   // goes on from its mark in the next worker.
-  for (const signal of ["SIGTERM", "SIGINT"] as const)
+  // Windows has no SIGTERM: it says so when its window is closed.
+  for (const signal of [
+    "SIGTERM",
+    "SIGINT",
+    ...(WINDOWS ? (["SIGHUP", "SIGBREAK"] as const) : []),
+  ] as const)
     process.prependListener(signal, () => {
       Watched.endAll();
       process.exit(0);

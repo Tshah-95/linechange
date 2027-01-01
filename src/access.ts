@@ -1,8 +1,8 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { Access } from "./agent.js";
 import { config } from "./config.js";
+import { fromHome } from "./paths.js";
 
 // One rule for both providers. An agent sees the system and the programs `config` names, nothing else
 // of the home folder or the other drives, then what its access names. The most specific path wins.
@@ -18,7 +18,7 @@ export type Rules = {
 /** A path as it was said and as it is: where a folder is a link to another drive, the sandboxes go by
  * the real place, and the file tools by the words. */
 const both = (path: string) => {
-  const said = resolve(path.replace(/^~(?=\/|$)/, homedir()));
+  const said = resolve(fromHome(path));
   if (!existsSync(said)) throw new Error(`An agent was given a path that is not there: ${path}`);
   return [...new Set([said, realpathSync(said)])];
 };

@@ -1,16 +1,17 @@
 import { appendFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { rulesFor } from "../src/access.js";
 import { defineAgent } from "../src/agent.js";
+import { asRule } from "../src/claude.js";
 import { around, profile } from "../src/codex.js";
 import { added, codexCompactions } from "../src/compactions.js";
 import { config } from "../src/config.js";
 import { once } from "../src/hatchet.js";
 import { claudeCalls, codexCalls, PRICES, priceOf, rateOf } from "../src/price.js";
-import { family, parse, parseStat } from "../src/processes.js";
+import { family, parse, parseStat, parseWindows } from "../src/processes.js";
 import { outputSchema } from "../src/schema.js";
 
 // What costs nothing to check. Whether an agent is really held to its folders is proven on a
@@ -62,11 +63,16 @@ describe("what an agent may touch", () => {
     expect(open.sort()).toEqual(["/home/you", "/usr"]);
   });
 
+  it("is said to Claude the way its rules write a path", () => {
+    expect(asRule("C:\\Users\\me\\a b", true)).toBe("/c/Users/me/a b");
+    expect(asRule("/Users/me", false)).toBe("/Users/me");
+  });
+
   it("closes the home folder and opens only what is named", () => {
     const rules = rulesFor({ read: [shelf] }, work);
     expect(rules.closed).toContain(homedir());
     expect(rules.read).toContain(shelf);
-    expect(rules.write.some((p) => p.endsWith("/shelf"))).toBe(false);
+    expect(rules.write.some((p) => basename(p) === "shelf")).toBe(false);
   });
 
   it("names a linked folder by both its paths", () => {
@@ -74,7 +80,7 @@ describe("what an agent may touch", () => {
     symlinkSync(shelf, link);
     const { read } = rulesFor({ read: [link] }, work);
     expect(read).toContain(link);
-    expect(read.some((p) => p.endsWith("/shelf"))).toBe(true);
+    expect(read.some((p) => basename(p) === "shelf")).toBe(true);
   });
 
   it("fails on a folder that is not there", () => {
@@ -206,6 +212,11 @@ describe("a run's processes", () => {
 
   it("are not another's that was given the same number since", () => {
     expect(family(rows, [{ pid: 10, began: "Wed Dec 30 01:00:00 2026" }])).toEqual([]);
+  });
+
+  it("on Windows are not those of whoever had a parent's number before", () => {
+    const rows = parseWindows("10 4 200\r\n11 10 300\r\n12 10 100\r\n");
+    expect(family(rows, [{ pid: 10, began: "200" }]).map((p) => p.pid)).toEqual([10, 11]);
   });
 
   it("are told on Linux by the tick they started in, whatever their program is called", () => {

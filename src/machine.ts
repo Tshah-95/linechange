@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parse } from "smol-toml";
 import type { Provider } from "./config.js";
+import { fromHome, short, writeWhole } from "./paths.js";
 
 // This machine's own settings file, which every project here starts from. The logins are in it, since they
 // belong to a person and a machine and not to a project.
@@ -11,14 +11,12 @@ const NEW = `# linechange on this machine. Every project here starts from this f
 # All there is to set: https://github.com/Tshah-95/linechange/blob/main/skills/linechange/references/settings.md
 `;
 
-const short = (folder: string) =>
-  folder.startsWith(`${homedir()}/`) ? `~${folder.slice(homedir().length)}` : folder;
 type Logins = Partial<Record<Provider, unknown[]>>;
 const loginsIn = (text: string): Logins => (parse(text).logins ?? {}) as Logins;
 
 const folderOf = (said: unknown): string | null => {
   const path = typeof said === "string" ? said : (said as { folder?: string })?.folder;
-  return path ? resolve(path.replace(/^~(?=\/|$)/, homedir())) : null;
+  return path ? resolve(fromHome(path)) : null;
 };
 /** The folders a file names for a provider, or null where it leaves that to the usual one. */
 export function foldersIn(file: string, provider: Provider): string[] | null {
@@ -92,7 +90,33 @@ export function addFolders(file: string, provider: Provider, folders: string[]) 
       `${file} could not be changed safely. Add this to \`${provider}\` under [logins] in it: ${folders.map((f) => JSON.stringify(short(f))).join(", ")}`,
     );
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(`${file}.part`, after, { mode: 0o600 });
-  renameSync(`${file}.part`, file);
+  writeWhole(file, after, 0o600);
 }
-export { short };
+
+/** The text with the sandbox turned off. Null where it is written in a way this does not follow. */
+export function withoutSandbox(text: string): string | null {
+  const line = 'sandbox = "off"';
+  const said = /^[ \t]*sandbox[ \t]*=[ \t]*"(on|off)"/m;
+  const table = /^[ \t]*\[/m.exec(text)?.index ?? text.length;
+  const top = text.slice(0, table);
+  const after = said.test(top)
+    ? `${top.replace(said, line)}${text.slice(table)}`
+    : `${top.trimEnd()}\n\n${line}\n${table < text.length ? "\n" : ""}${text.slice(table)}`.trimStart();
+  try {
+    const rest = (all: object) => JSON.stringify({ ...all, sandbox: "" });
+    const now = parse(after);
+    const was = { ...parse(text) };
+    delete was.sandbox;
+    const { sandbox, ...others } = now;
+    return sandbox === "off" && rest(others) === rest(was) ? after : null;
+  } catch {
+    return null;
+  }
+}
+export function turnSandboxOff(file: string) {
+  const after = withoutSandbox(existsSync(file) ? readFileSync(file, "utf8") : NEW);
+  if (!after)
+    throw new Error(`${file} could not be changed safely. Put \`sandbox = "off"\` at its top.`);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeWhole(file, after, 0o600);
+}

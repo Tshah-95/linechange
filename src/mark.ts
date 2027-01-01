@@ -1,15 +1,7 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Effort, Provider } from "./config.js";
+import { writeWhole } from "./paths.js";
 import { isThere, me, type Proc, stopAll } from "./processes.js";
 
 // Where an unfinished run got to. Both SDKs write a conversation down as it happens, so a run whose
@@ -44,8 +36,7 @@ export const readMark = (file: string): Mark | null =>
 
 export function writeMark(file: string, mark: Mark) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(`${file}.part`, JSON.stringify(mark));
-  renameSync(`${file}.part`, file);
+  writeWhole(file, JSON.stringify(mark));
 }
 export const dropMark = (file: string) => rmSync(file, { force: true });
 

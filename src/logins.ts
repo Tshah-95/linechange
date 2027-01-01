@@ -6,6 +6,7 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   symlinkSync,
 } from "node:fs";
@@ -13,6 +14,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { config, type Open, type Provider } from "./config.js";
 import { type Desk, restLogin, takePlace } from "./ledger.js";
+import { putInPlace, WINDOWS } from "./paths.js";
 
 // The logins agents run on: your own, each signed in by its provider's own command. Which one an agent
 // gets is `spread` in the config. A run stays on one login while it can; one that is refused rests until
@@ -193,7 +195,31 @@ export function carry(session: string, to: Login) {
   const beside = newest.path.slice(0, -".jsonl".length);
   if (existsSync(beside)) cpSync(beside, join(folder, session), { recursive: true });
   cpSync(newest.path, `${file}.part`);
-  renameSync(`${file}.part`, file);
+  putInPlace(`${file}.part`, file);
+}
+
+/** What a person has to do before Windows lets a program make a link to a file. */
+export const DEVELOPER_MODE =
+  "Turn on Developer Mode in Windows (Settings, System, For developers), so that Codex agents can share your sign-in through a link";
+function linkTo(real: string, link: string) {
+  try {
+    symlinkSync(real, link, "file");
+  } catch (error) {
+    if (!WINDOWS || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    throw new NoLogin(`${DEVELOPER_MODE}.`);
+  }
+}
+/** Whether this machine lets us make such a link. */
+export function mayLink(): boolean {
+  mkdirSync(codexState(), { recursive: true, mode: 0o700 });
+  const link = join(codexState(), `link-${process.pid}`);
+  try {
+    symlinkSync(join(codexState(), "nothing"), link, "file");
+    rmSync(link, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A Codex home for agents on this login: the sign-in and its lock are links to the real ones, so a
@@ -207,7 +233,7 @@ export function codexHome(login: Login): string {
     const there = lstatSync(link, { throwIfNoEntry: false });
     if (there && !there.isSymbolicLink())
       throw new Error(`${link} should be a link to ${login.path}; look before removing it.`);
-    if (!there) symlinkSync(join(login.path, file), link);
+    if (!there) linkTo(join(login.path, file), link);
   }
   const sessions = join(home, "sessions");
   const there = lstatSync(sessions, { throwIfNoEntry: false });
@@ -216,6 +242,6 @@ export function codexHome(login: Login): string {
     cpSync(sessions, codexSessions(), { recursive: true });
     renameSync(sessions, `${sessions}-before`);
   }
-  if (!there?.isSymbolicLink()) symlinkSync(codexSessions(), sessions);
+  if (!there?.isSymbolicLink()) symlinkSync(codexSessions(), sessions, "junction");
   return home;
 }

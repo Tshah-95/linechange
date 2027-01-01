@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { WINDOWS } from "./paths.js";
 
 // The providers' own programs, as the SDKs bring them and found the way the SDKs find them. So nobody has
 // to install Claude Code or Codex to sign in, and a login is made by the version that will use it.
@@ -13,9 +14,11 @@ export function codexProgram(): string {
   const [name, triple] =
     process.platform === "darwin"
       ? [`darwin-${process.arch}`, `${arch}-apple-darwin`]
-      : [`linux-${process.arch}`, `${arch}-unknown-linux-musl`];
+      : WINDOWS
+        ? [`win32-${process.arch}`, `${arch}-pc-windows-msvc`]
+        : [`linux-${process.arch}`, `${arch}-unknown-linux-musl`];
   const vendor = dirname(createRequire(codex).resolve(`@openai/codex-${name}/package.json`));
-  return join(vendor, "vendor", triple, "bin", "codex");
+  return join(vendor, "vendor", triple, "bin", WINDOWS ? "codex.exe" : "codex");
 }
 
 export function claudeProgram(): string {
@@ -23,7 +26,7 @@ export function claudeProgram(): string {
   const name = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`;
   for (const one of [name, `${name}-musl`])
     try {
-      return join(dirname(sdk.resolve(`${one}/package.json`)), "claude");
+      return join(dirname(sdk.resolve(`${one}/package.json`)), WINDOWS ? "claude.exe" : "claude");
     } catch {
       // The other, or none for this machine.
     }

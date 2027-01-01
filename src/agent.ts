@@ -33,6 +33,9 @@ export type Agent<In = unknown, Out = unknown> = {
   /** A shell and files, inside `access`. Without it the agent has only its tools. */
   computer: boolean;
   access?: (input: In) => Access;
+  /** Refuse to run where the sandbox is off, for one whose answer is worth nothing if it could look where
+   * `access` does not say, such as a solver who must not see the answers. */
+  mustBeSandboxed?: boolean;
   /** Whether its shell commands may reach the network. Its tools run in our process and may. */
   network: boolean;
   /** The provider's own web search, and opening what it finds. */

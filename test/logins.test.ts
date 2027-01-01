@@ -232,3 +232,37 @@ describe("before a run", () => {
     expect(loginsOf("codex")).toEqual([]);
   });
 });
+
+describe("an agent where the sandbox is off", () => {
+  const seen = async (agent: typeof worker) => {
+    const jobs: Job[] = [];
+    PROVIDERS.claude = async (job) => {
+      jobs.push(job);
+      return answer;
+    };
+    return { run: await runAgent(agent, {}), job: jobs[0] };
+  };
+
+  it("runs, and its record says so", async () => {
+    configure({ sandbox: "off" });
+    const { run, job } = await seen(worker);
+    expect(run.sandboxed).toBe(false);
+    expect(job?.sandboxed).toBe(false);
+    const kept = JSON.parse(readFileSync(join(run.folder, "..", "run.json"), "utf8"));
+    expect(kept.sandboxed).toBe(false);
+    // One without a shell has nothing to be held to.
+    expect((await seen({ ...worker, computer: false })).run.sandboxed).toBe(true);
+  });
+
+  it("is refused if its answer would be worth nothing so", async () => {
+    configure({ sandbox: "off" });
+    await expect(runAgent({ ...worker, mustBeSandboxed: true }, {})).rejects.toThrow(
+      /must be sandboxed/,
+    );
+  });
+
+  it.runIf(process.platform === "win32")("is refused on Windows unless that is said", async () => {
+    configure({ sandbox: "on" });
+    await expect(runAgent(worker, {})).rejects.toThrow(/no sandbox on Windows/);
+  });
+});

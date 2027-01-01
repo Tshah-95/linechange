@@ -24,7 +24,7 @@ npm install linechange zod
 npx linechange setup
 ```
 
-`setup` installs what is missing, finds the accounts you are signed in to, asks which to use, and runs a tiny agent on each provider to prove it works. You need Node 22.18 or later, or Bun, on macOS or Linux. You don't need Claude Code or Codex installed.
+`setup` installs what is missing, finds the accounts you are signed in to, asks which to use, and runs a tiny agent on each provider to prove it works. You need Node 22.18 or later, or Bun, on macOS, Linux or Windows ([without a sandbox there](docs/WINDOWS.md)). You don't need Claude Code or Codex installed.
 
 ## Your first agent
 
@@ -80,7 +80,7 @@ Each account has its own folder, signed in by Claude's or Codex's own program. F
 
 ## Where it stands
 
-It has run over 350 real agents on macOS, more than half of them on Codex. On Linux, setup is tested in clean containers, but no real agent has run there yet. API keys have been tried only against a stand-in server. [Windows](docs/WINDOWS.md) isn't supported yet.
+It has run over 350 real agents on macOS, more than half of them on Codex. On Linux, setup is tested in clean containers, but no real agent has run there yet. API keys have been tried only against a stand-in server. [Windows](docs/WINDOWS.md) is new: no real agent has run there yet, and there is no sandbox.
 
 Found a problem? [Open an issue](https://github.com/Tshah-95/linechange/issues/new/choose). Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md).
 

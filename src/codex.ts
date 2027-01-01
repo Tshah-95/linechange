@@ -1,19 +1,22 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Codex, type ThreadItem } from "@openai/codex-sdk";
 import type { Rules } from "./access.js";
 import { added, codexCompactions } from "./compactions.js";
 import { type Answer, type Job, plainEnv } from "./events.js";
 import { codexHome, keyOf, LoginLimited, SignedOut } from "./logins.js";
+import { WINDOWS } from "./paths.js";
 import { written } from "./price.js";
 import { codexProgram } from "./programs.js";
 import { SERVER } from "./tools.js";
+import { codexOf } from "./windows.js";
 
 // An agent on the Codex SDK, in a home of its own (codexHome). Its ways that this file settles:
 //   - Its instructions replace Codex's, and everything Codex would add (skills, project files,
 //     apps, other agents) is off, or the agent reads this machine's guidance as its own.
 //   - A permission profile, not `sandboxMode`, says which folders it may read. The shell and the
 //     patch tool both obey it. The two cannot be used together.
+//     Without a sandbox there is no profile, and `sandboxMode` says so.
 //   - The SDK does not say which process it started, so ours (bin/codex) writes it down.
 
 const LIMIT = /usage[ _]limit|hit your limit|quota|insufficient[ _]credits/i;
@@ -77,7 +80,7 @@ export async function askCodex(job: Job): Promise<Answer> {
   const rules: Rules = job.computer ? job.rules : { ...job.rules, read: [], write: [] };
   const codex = new Codex({
     apiKey: keyOf(job.login),
-    codexPathOverride: join(import.meta.dirname, "../bin/codex"),
+    codexPathOverride: WINDOWS ? program : join(import.meta.dirname, "../bin/codex"),
     env: {
       ...plainEnv(job.folder),
       CODEX_HOME: codexHome(job.login),
@@ -90,7 +93,7 @@ export async function askCodex(job: Job): Promise<Answer> {
       include_apps_instructions: false,
       include_collaboration_mode_instructions: false,
       skills: { include_instructions: false, bundled: { enabled: false } },
-      default_permissions: "agent",
+      ...(job.sandboxed ? { default_permissions: "agent" } : {}),
       shell_environment_policy: { exclude: ["CODEX_API_KEY"] },
       features: {
         ...Object.fromEntries(OFF.map((name) => [name, false])),
@@ -109,10 +112,12 @@ export async function askCodex(job: Job): Promise<Answer> {
           }
         : {}),
     },
-    configOverrides: [
-      `permissions.agent.filesystem=${profile(rules, program)}`,
-      `permissions.agent.network.enabled=${job.network}`,
-    ],
+    configOverrides: job.sandboxed
+      ? [
+          `permissions.agent.filesystem=${profile(rules, program)}`,
+          `permissions.agent.network.enabled=${job.network}`,
+        ]
+      : [],
   });
   const options = {
     model: job.model,
@@ -120,6 +125,7 @@ export async function askCodex(job: Job): Promise<Answer> {
     workingDirectory: job.cwd,
     skipGitRepoCheck: true,
     approvalPolicy: "never",
+    sandboxMode: job.sandboxed ? undefined : job.computer ? "danger-full-access" : "read-only",
     webSearchMode: job.web ? "live" : "disabled",
   } as const;
   const thread = job.session
@@ -178,8 +184,12 @@ export async function askCodex(job: Job): Promise<Answer> {
     for await (const event of events) {
       for (const compacts of compactions.take(fresh())) job.onEvent(compacts);
       if (event.type === "thread.started") {
-        job.onProcess(Number(readFileSync(pid, "utf8")));
         job.onSession(event.thread_id);
+        job.onProcess(
+          WINDOWS
+            ? await codexOf(basename(dirname(job.folder)))
+            : Number(readFileSync(pid, "utf8")),
+        );
       } else if (event.type === "item.started") note(event.item, false);
       else if (event.type === "item.completed") note(event.item, true);
       else if (event.type === "turn.failed") fail(event.error.message);

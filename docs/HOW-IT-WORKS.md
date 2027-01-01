@@ -37,6 +37,8 @@ The provider cuts the conversation down to a summary: Claude near 370,000 tokens
 
 ## What the sandbox stops
 
+This is with the sandbox on, as it is unless you turn it off. [Without one](#without-a-sandbox) says what is left.
+
 An agent sees the system's programs, the folders in its `access`, and its own run folder. The rest of your home folder, other drives and every `.env` file are out of its sight. Its shell has no network unless you allow it, and never sees your keys.
 
 Your own tools run in your process, outside the sandbox. That is the safer way to let an agent act: give it one tool that saves, not the database's password.
@@ -44,5 +46,17 @@ Your own tools run in your process, outside the sandbox. That is the safer way t
 The sandbox stops mistakes. It is not a wall against an attacker, so don't give an agent that reads hostile pages anything worth stealing.
 
 `npx linechange check` proves this on your machine. It has a small agent try thirteen things it should and shouldn't be able to do, and judges by the files left behind, not by what the agent says. Run it again after updating.
+
+### Without a sandbox
+
+`sandbox = "off"` in the settings runs agents without one. Windows has no sandbox that both providers can use yet, so there an agent with a shell runs only this way. linechange never turns it off by itself.
+
+An agent's commands can then read, change and delete everything you can, and use the network. Claude's file tools still keep to `access`, but its shell doesn't, and nothing of Codex does. So:
+
+- Work on copies, and keep a backup.
+- Put what an agent needs into its own folder with `prepare`, and don't tell it where the rest is. That stops accidents, not an agent that goes looking.
+- Set `mustBeSandboxed: true` on an agent whose answer is worth nothing if it could look elsewhere, such as one that must not see an answer key. It then refuses to run.
+
+`run.json` and `result.json` say whether a run was `sandboxed`.
 
 On Linux the sandbox needs `bubblewrap` and `socat`, which `setup` installs. In a container it also needs `--security-opt seccomp=unconfined --security-opt systempaths=unconfined`.

@@ -56,6 +56,7 @@ To run it on Codex, change `on` to `"codex"`, or pass `{ on: "codex" }` to `runA
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` |
 | `on` | `claude` (the default) or `codex` |
 | `access` | What it may `read`, what it may `write`, and what to `deny` inside those. It sees nothing else in the home folder, and never an `.env` file. Its own run folder is always its to write |
+| `mustBeSandboxed` | `true` refuses to run where the sandbox is off. For an agent that must not see something on the machine, such as an answer key |
 | `tools` | Your own functions, see below |
 | `network` | Whether its shell can reach the network. Off unless set |
 | `web` | The provider's own web search. Off unless set |

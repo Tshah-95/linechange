@@ -58,7 +58,7 @@ write_hour = 2
 output = 5
 ```
 
-`folder` and `state` say where runs are kept (`~/.linechange` unless set), and `hide = ["/data"]` puts more folders out of every agent's sight. A name the file doesn't know is refused, with where it is.
+`folder` and `state` say where runs are kept (`~/.linechange` unless set), and `hide = ["/data"]` puts more folders out of every agent's sight. `sandbox = "off"` runs agents without a sandbox, which Windows needs for now: their commands can then reach everything the person can, so ask them first. A name the file doesn't know is refused, with where it is.
 
 In code the same settings are in camel case: `configure({ limits: { perDay: { dollars: 500 } } })`.
 

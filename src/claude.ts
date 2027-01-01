@@ -3,6 +3,7 @@ import { query, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import { isFolder } from "./access.js";
 import { type Answer, type Job, plainEnv } from "./events.js";
 import { claudeEnv, LoginLimited, SignedOut } from "./logins.js";
+import { WINDOWS } from "./paths.js";
 import { SERVER } from "./tools.js";
 
 // An agent on the Claude Agent SDK: a Claude Code process with none of this machine's settings.
@@ -17,9 +18,19 @@ const SIGNED_OUT = /not logged in|please run \/login|invalid (api key|x-api-key)
 const LIMIT =
   /hit your (session|weekly|usage|opus) limit|usage limit reached|credit balance is too low/i;
 
+/** A path as its rules say it: on Windows `C:\a\b` is `/c/a/b`. */
+export const asRule = (path: string, windows = WINDOWS) =>
+  windows
+    ? path
+        .replaceAll("\\", "/")
+        .replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`)
+    : path;
+
 export async function askClaude(job: Job): Promise<Answer> {
   const { rules } = job;
-  const under = (path: string) => (isFolder(path) ? `/${path}/**` : `/${path}`);
+  const under = (path: string) => `/${asRule(path)}${isFolder(path) ? "/**" : ""}`;
+  // Git's Bash where that is installed, and PowerShell on every Windows.
+  const shells = WINDOWS ? ["Bash", "PowerShell"] : ["Bash"];
   const abort = new AbortController();
   const stop = () => abort.abort(job.signal.reason);
   if (job.signal.aborted) stop();
@@ -54,12 +65,14 @@ export async function askClaude(job: Job): Promise<Answer> {
             }
           : {},
         tools: [
-          ...(job.computer ? ["Bash", "Read", "Write", "Edit"] : []),
+          ...(job.computer ? [...shells, "Read", "Write", "Edit"] : []),
           ...(job.web ? ["WebSearch", "WebFetch"] : []),
         ],
         allowedTools: [
           ...(job.tools?.names.map((name) => `mcp__${SERVER}__${name}`) ?? []),
           ...(job.web ? ["WebSearch", "WebFetch"] : []),
+          // Without a sandbox there is nothing that lets a command through by itself.
+          ...(job.computer && !job.sandboxed ? shells : []),
           ...(job.computer
             ? [
                 ...[...rules.read, ...rules.write].map((p) => `Read(${under(p)})`),
@@ -73,34 +86,39 @@ export async function askClaude(job: Job): Promise<Answer> {
           ...rules.deny.flatMap((p) => [`Read(${under(p)})`, `Edit(${under(p)})`]),
         ],
         permissionMode: "dontAsk",
-        sandbox: {
-          enabled: true,
-          failIfUnavailable: true,
-          autoAllowBashIfSandboxed: true,
-          allowUnsandboxedCommands: false,
-          filesystem: {
-            allowWrite: rules.write,
-            denyWrite: rules.deny,
-            denyRead: [...rules.closed, ...rules.deny],
-            allowRead: [...rules.read, ...rules.write],
-          },
-          // `allowRead` outranks `denyRead`; these outrank it.
-          credentials: {
-            files: [...rules.read, ...rules.write]
-              .filter(isFolder)
-              .flatMap((p) => [`${p}/**/.env`, `${p}/**/.env.*`])
-              .concat(rules.deny)
-              .map((path) => ({ path, mode: "deny" as const })),
-            envVars: [{ name: "ANTHROPIC_API_KEY", mode: "deny" }],
-          },
-          network: { allowedDomains: job.network ? ["*"] : [] },
-        },
+        sandbox: !job.sandboxed
+          ? { enabled: false }
+          : {
+              enabled: true,
+              failIfUnavailable: true,
+              autoAllowBashIfSandboxed: true,
+              allowUnsandboxedCommands: false,
+              filesystem: {
+                allowWrite: rules.write,
+                denyWrite: rules.deny,
+                denyRead: [...rules.closed, ...rules.deny],
+                allowRead: [...rules.read, ...rules.write],
+              },
+              // `allowRead` outranks `denyRead`; these outrank it.
+              credentials: {
+                files: [...rules.read, ...rules.write]
+                  .filter(isFolder)
+                  .flatMap((p) => [`${p}/**/.env`, `${p}/**/.env.*`])
+                  .concat(rules.deny)
+                  .map((path) => ({ path, mode: "deny" as const })),
+                envVars: [{ name: "ANTHROPIC_API_KEY", mode: "deny" }],
+              },
+              network: { allowedDomains: job.network ? ["*"] : [] },
+            },
         cwd: job.cwd,
         env: {
           ...plainEnv(job.folder),
           // Its Linux sandbox keeps sockets there, and a socket's path may be about 100 letters long.
           ...(process.platform === "linux" ? { TMPDIR: "/tmp" } : {}),
           ...claudeEnv(job.login),
+          ...(WINDOWS ? { CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" } : {}),
+          // The sandbox would keep the key from its commands.
+          ...(job.login.keyIn && !job.sandboxed ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" } : {}),
         },
         abortController: abort,
         spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
@@ -109,6 +127,7 @@ export async function askClaude(job: Job): Promise<Answer> {
             env,
             signal,
             stdio: ["pipe", "pipe", "ignore"],
+            windowsHide: true,
           });
           job.onProcess(child.pid);
           return child;

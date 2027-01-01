@@ -5,13 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { folderEnv, foldersHere } from "../src/accounts.js";
 import { config, configure, machineFile, rereadMachine } from "../src/config.js";
-import { addFolders, foldersIn, withFolders } from "../src/machine.js";
+import { addFolders, foldersIn, withFolders, withoutSandbox } from "../src/machine.js";
+import { fromHome, short } from "../src/paths.js";
 import { commandTool, defineTool, serveTools } from "../src/tools.js";
 
 let home: string;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "home-"));
   vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -60,6 +62,23 @@ describe("the machine's settings", () => {
     );
   });
 
+  it("turn the sandbox off in one line at the top, and nothing else", () => {
+    expect(withoutSandbox("")).toBe('sandbox = "off"\n');
+    expect(withoutSandbox("# mine\n[limits]\nat_once = 3\n")).toBe(
+      '# mine\n\nsandbox = "off"\n\n[limits]\nat_once = 3\n',
+    );
+    expect(withoutSandbox('sandbox = "on" # for now\n[limits]\nat_once = 3\n')).toBe(
+      'sandbox = "off" # for now\n[limits]\nat_once = 3\n',
+    );
+  });
+
+  it("say a folder from home, with slashes TOML takes", () => {
+    expect(short(join(home, ".claude-work"))).toBe("~/.claude-work");
+    expect(short(`${home}-other`)).toBe(`${home}-other`);
+    expect(fromHome("~/.claude")).toBe(`${home}/.claude`);
+    expect(fromHome("~other/x")).toBe("~other/x");
+  });
+
   it("are left alone where that cannot be done safely", () => {
     expect(add('logins.claude = ["~/.claude"]\n')).toBeNull();
   });
@@ -105,7 +124,13 @@ describe("an agent's tools", () => {
       name: "count",
       description: "",
       input: z.object({ text: z.string(), fails: z.boolean() }),
-      command: ({ fails }) => (fails ? ["sh", "-c", "echo broken >&2; exit 3"] : ["wc", "-c"]),
+      command: ({ fails }) => [
+        process.execPath,
+        "-e",
+        fails
+          ? 'console.error("broken"); process.exitCode = 3'
+          : 'let n = 0; process.stdin.on("data", (d) => { n += d.length }).on("end", () => console.log(n))',
+      ],
       stdin: ({ text }) => text,
     }),
   ];

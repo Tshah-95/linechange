@@ -1,13 +1,21 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { config } from "./config.js";
+import { WINDOWS } from "./paths.js";
 
 // Whether an agent's shell can be held to its folders on this machine. macOS has what it needs. Linux needs
 // two programs, and a kernel that lets them make a space of their own, which containers and some
-// distributions forbid.
+// distributions forbid. Windows has nothing that both providers can use yet.
+
+/** Whether the system holds an agent's commands to its folders. It is off only where the settings say so,
+ * never because it could not be had. */
+export const isSandboxed = () => !WINDOWS && config().sandbox === "on";
 
 export type Sandbox = {
   ok: boolean;
+  /** The settings say to go without. */
+  off: boolean;
   why: string | null;
   /** Commands or settings that put it right. */
   mend: string[];
@@ -52,12 +60,18 @@ const tried = () =>
   );
 
 export async function sandbox(): Promise<Sandbox> {
-  const fine = { ok: true, why: null, mend: [], missing: [] };
-  if (process.platform === "darwin") return fine;
+  const off = config().sandbox === "off";
+  const fine = { ok: true, off, why: null, mend: [], missing: [] };
+  if (off || process.platform === "darwin") return fine;
   if (process.platform !== "linux")
     return {
-      ...{ ok: false, missing: [], why: `does not run on ${process.platform} yet` },
-      mend: ["Use macOS or Linux"],
+      ...{
+        ok: false,
+        off,
+        missing: [],
+        why: `does not run on ${WINDOWS ? "Windows" : process.platform} yet`,
+      },
+      mend: [],
     };
   const missing = [
     ["bwrap", "bubblewrap"],
@@ -65,7 +79,7 @@ export async function sandbox(): Promise<Sandbox> {
   ].flatMap(([program = "", name = ""]) => (onPath(program) ? [] : [name]));
   if (missing.length)
     return {
-      ...{ ok: false, missing, why: `needs ${missing.join(" and ")}` },
+      ...{ ok: false, off, missing, why: `needs ${missing.join(" and ")}` },
       mend: [installing(missing) ?? `Install ${missing.join(" and ")}`],
     };
   const why = await tried();
@@ -73,6 +87,7 @@ export async function sandbox(): Promise<Sandbox> {
   const inContainer = existsSync("/.dockerenv") || existsSync("/run/.containerenv");
   return {
     ok: false,
+    off,
     missing: [],
     why: `is not allowed here: ${why.split("\n")[0]}`,
     mend: inContainer

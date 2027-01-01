@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs, styleText } from "node:util";
@@ -16,8 +15,9 @@ import {
 import { check } from "./check.js";
 import { config, configure, machineFile, type Provider, rereadMachine } from "./config.js";
 import { loginUse, restLogin } from "./ledger.js";
-import { loginsOf } from "./logins.js";
-import { addFolders, foldersIn, short } from "./machine.js";
+import { DEVELOPER_MODE, loginsOf, mayLink } from "./logins.js";
+import { addFolders, foldersIn, turnSandboxOff } from "./machine.js";
+import { fromHome, short, WINDOWS } from "./paths.js";
 import { installing, type Sandbox, sandbox } from "./sandbox.js";
 
 // `linechange`: gets a machine ready and says what is wrong with it. It is as much for a person's own coding
@@ -42,6 +42,7 @@ const HELP = `linechange: Claude and Codex agents on your own subscriptions
 setup
   --yes                Install what is missing without asking
   --use <names|all>    Which accounts found here to use, such as \`--use work,home\`
+  --no-sandbox         Run agents without a sandbox: their commands can reach everything you can. Windows has none yet
   --no-check           Leave out the small agents (they cost about a cent at list price)
 login
   --device             Codex: sign in with a code, for a machine without a browser
@@ -63,11 +64,11 @@ const good = styleText("green", "ok");
 const bad = styleText("red", "no");
 const maybe = styleText("yellow", "--");
 
-async function yes(question: string): Promise<boolean> {
+async function yes(question: string, unsaid = true): Promise<boolean> {
   const ask = createInterface({ input: process.stdin, output: process.stdout });
-  const said = await ask.question(`${question} [Y/n] `);
+  const said = await ask.question(`${question} [${unsaid ? "Y/n" : "y/N"}] `);
   ask.close();
-  return !/^n/i.test(said.trim());
+  return said.trim() ? /^y/i.test(said.trim()) : unsaid;
 }
 const provider = (said: string | undefined): Provider => {
   if (said === "claude" || said === "codex") return said;
@@ -95,7 +96,7 @@ const nameOf = (on: Provider, folder: string) => {
 /** A name is a folder beside the usual one, and a path is itself. */
 function folderOf(on: Provider, name: string | undefined): string {
   if (!name) return usualFolder(on);
-  if (/[/~]/.test(name)) return resolve(name.replace(/^~(?=\/|$)/, homedir()));
+  if (/[\\/~]/.test(name)) return resolve(fromHome(name));
   if (!/^[\w.-]+$/.test(name)) throw new Wrong("A name is letters, numbers, - and _.");
   const under = `${usualFolder(on)}_${name}`;
   return existsSync(under) ? under : `${usualFolder(on)}-${name}`;
@@ -149,6 +150,13 @@ const keysHere = () =>
 
 const day = (when: string) =>
   new Date(when).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const mendOf = (box: Sandbox) =>
+  box.mend.length || !WINDOWS
+    ? box.mend
+    : [
+        `${US} setup --no-sandbox   (an agent's commands can then reach everything you can)`,
+        "or use WSL2, which docs/WINDOWS.md describes",
+      ];
 function tell(rows: Row[], box: Sandbox) {
   const { version } = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -157,9 +165,11 @@ function tell(rows: Row[], box: Sandbox) {
   say(dim(`linechange ${version} on ${on}, ${process.platform} ${process.arch}`));
   say();
   say(
-    `${box.ok ? good : bad}  Sandbox  ${box.ok ? "holds agents to the folders they are given" : box.why}`,
+    box.off
+      ? `${maybe}  Sandbox  is off: an agent's commands can reach everything you can`
+      : `${box.ok ? good : bad}  Sandbox  ${box.ok ? "holds agents to the folders they are given" : box.why}`,
   );
-  if (!box.ok) say(`    ${bold(box.mend.join("\n    "))}`);
+  if (!box.ok) say(`    ${bold(mendOf(box).join("\n    "))}`);
   const used = rows.filter((r) => r.used);
   for (const which of PROVIDERS) {
     const mine = used.filter((r) => r.provider === which);
@@ -293,11 +303,11 @@ async function prove(on: Provider[], only?: string): Promise<boolean> {
   const results = await Promise.all(
     on.map(async (which) => {
       try {
-        const { run, trials, passed } = await check(which, { login: only });
+        const { run, trials, passed, notHeld } = await check(which, { login: only });
         const failed = Object.entries(trials).flatMap(([name, held]) => (held ? [] : name));
         const cost = `${run.seconds} seconds, $${run.dollars.toFixed(3)} at list price`;
         return passed
-          ? `${good}  ${LABEL[which]}  an agent on ${run.login} did ${Object.keys(trials).length} of ${Object.keys(trials).length} trials (${cost})`
+          ? `${good}  ${LABEL[which]}  an agent on ${run.login} did ${Object.keys(trials).length} of ${Object.keys(trials).length} trials (${cost})${notHeld.length ? `\n${maybe}  ${LABEL[which]}  there is no sandbox, so its commands can ${notHeld.join(", ")}` : ""}`
           : `${bad}  ${LABEL[which]}  on ${run.login} this did not hold: ${failed.join("; ")}`;
       } catch (error) {
         return `${bad}  ${LABEL[which]}  ${(error as Error).message}`;
@@ -308,7 +318,12 @@ async function prove(on: Provider[], only?: string): Promise<boolean> {
   return results.every((line) => line.startsWith(good));
 }
 
-async function setup(options: { yes?: boolean; use?: string; "no-check"?: boolean }) {
+async function setup(options: {
+  yes?: boolean;
+  use?: string;
+  "no-check"?: boolean;
+  "no-sandbox"?: boolean;
+}) {
   /** What only a person can do, for the end. */
   const left: string[] = [];
   let box = await sandbox();
@@ -325,7 +340,20 @@ async function setup(options: { yes?: boolean; use?: string; "no-check"?: boolea
       box = await sandbox();
     }
   }
-  if (!box.ok) left.push(...box.mend);
+  const without = () => {
+    turnSandboxOff(machineFile());
+    rereadMachine();
+  };
+  if (options["no-sandbox"]) {
+    if (!box.off) without();
+    box = await sandbox();
+  } else if (!box.ok && WINDOWS && tty) {
+    say("Windows has no sandbox that holds both Claude's and Codex's agents to their folders.");
+    say("Without one, an agent's commands can read, change and delete everything you can.");
+    if (await yes("Run agents without a sandbox?", false)) without();
+    box = await sandbox();
+  }
+  if (!box.ok) left.push(...mendOf(box));
 
   let rows = await loginsHere();
   const spare = rows.filter((r) => !r.used && !r.twin);
@@ -364,6 +392,8 @@ async function setup(options: { yes?: boolean; use?: string; "no-check"?: boolea
         (on) => `${loginCommand({ provider: on, name: "" })}   (if you have ${LABEL[on]})`,
       ),
     );
+  if (WINDOWS && !mayLink() && rows.some((r) => r.provider === "codex" && r.used))
+    left.push(DEVELOPER_MODE);
   for (const row of rows) if (row.used && !row.account.signedIn) left.push(loginCommand(row));
   say();
   let proven = true;
@@ -390,7 +420,8 @@ async function main(): Promise<number> {
     options: {
       ...{ help: { type: "boolean", short: "h" }, json: { type: "boolean" } },
       ...{ yes: { type: "boolean", short: "y" }, use: { type: "string" } },
-      ...{ "no-check": { type: "boolean" }, device: { type: "boolean" } },
+      ...{ "no-check": { type: "boolean" }, "no-sandbox": { type: "boolean" } },
+      ...{ device: { type: "boolean" } },
       ...{ again: { type: "boolean" }, login: { type: "string" } },
     },
   });

@@ -37,6 +37,7 @@ import {
 import { dropMark, type Mark, readMark, thisWorker, writeMark } from "./mark.js";
 import { rateOf, type Spent, spent } from "./price.js";
 import { stopAll, Watched } from "./processes.js";
+import { isSandboxed } from "./sandbox.js";
 import { outputSchema } from "./schema.js";
 import { serveTools } from "./tools.js";
 
@@ -69,6 +70,8 @@ export type AgentRun<Out = unknown> = {
   on: Provider;
   model: string;
   effort: Effort;
+  /** Whether the system held its commands to its `access`. True too where it had no shell. */
+  sandboxed: boolean;
   login: string;
   session: string;
   /** The agent's own folder. `../events.jsonl` beside it is everything it did. */
@@ -153,8 +156,15 @@ export async function runAgent<In, Out>(
   given: In,
   options: RunOptions = {},
 ): Promise<AgentRun<Out>> {
-  if (process.platform === "win32")
-    throw new RunOver("On Windows agents run in WSL2: Claude's sandbox does not run outside it.");
+  const sandboxed = isSandboxed();
+  if (agent.computer && !sandboxed) {
+    if (agent.mustBeSandboxed)
+      throw new RunOver(`${agent.name} must be sandboxed, and the sandbox is off here.`);
+    if (config().sandbox !== "off")
+      throw new RunOver(
+        'There is no sandbox on Windows yet, so an agent\'s commands would reach everything you can. To run it all the same, put `sandbox = "off"` in the settings, or run `npx linechange setup --no-sandbox`.',
+      );
+  }
   const input = agent.input.parse(given);
   const { resume } = options;
   const old = options.mark ? readMark(options.mark) : null;
@@ -252,7 +262,17 @@ export async function runAgent<In, Out>(
   const server = await serveTools(tools, { folder, signal }, agent.computer);
   const started = Date.now();
   const first = resume?.say ?? agent.prompt(input, { folder });
-  const header = { id, agent: agent.name, on, model, effort, startedAt: mark.since };
+  // One without a shell has nothing to be held to.
+  const held = sandboxed || !agent.computer;
+  const header = {
+    id,
+    agent: agent.name,
+    on,
+    model,
+    effort,
+    sandboxed: held,
+    startedAt: mark.since,
+  };
   if (!old)
     keep("run.json", {
       ...header,
@@ -300,6 +320,7 @@ export async function runAgent<In, Out>(
         cwd: agent.cwd?.(input) ?? folder,
         rules: rulesFor(agent.access?.(input) ?? {}, folder),
         computer: agent.computer,
+        sandboxed,
         network: agent.network,
         web: agent.web,
         tools: server && { url: server.url, names: tools.map((t) => t.name) },
@@ -386,6 +407,7 @@ export async function runAgent<In, Out>(
       on,
       model,
       effort,
+      sandboxed: held,
       login: mark.login,
       session: answer.session,
       folder,

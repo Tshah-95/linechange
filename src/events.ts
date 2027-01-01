@@ -1,6 +1,7 @@
 import type { Rules } from "./access.js";
 import type { Effort } from "./config.js";
 import type { Login } from "./logins.js";
+import { WINDOWS } from "./paths.js";
 
 /** What happened in a run, said the same way for both providers. */
 export type AgentEvent =
@@ -25,6 +26,8 @@ export type Job = {
   cwd: string;
   rules: Rules;
   computer: boolean;
+  /** Whether the system holds its commands to `rules` (src/sandbox.ts). */
+  sandboxed: boolean;
   network: boolean;
   web: boolean;
   tools: { url: string; names: string[] } | null;
@@ -42,8 +45,21 @@ export type Answer = {
   output: unknown;
 };
 
+/** Without these most programs on Windows do not start, or do not find their own folders. */
+const OF_WINDOWS = [
+  ...["Path", "PATHEXT", "SystemRoot", "SystemDrive", "windir", "ComSpec", "PSModulePath", "OS"],
+  ...["USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "USERDOMAIN", "COMPUTERNAME"],
+  ...["APPDATA", "LOCALAPPDATA", "ProgramData", "ALLUSERSPROFILE", "PUBLIC"],
+  ...["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles"],
+  ...["NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "CLAUDE_CODE_GIT_BASH_PATH"],
+];
 /** The settings a command may see. Everything else in our environment (keys, tokens) stays here. */
 export function plainEnv(folder: string): Record<string, string> {
+  if (WINDOWS) {
+    const env: Record<string, string> = { TEMP: folder, TMP: folder };
+    for (const name of OF_WINDOWS) if (process.env[name]) env[name] = process.env[name] as string;
+    return env;
+  }
   // zsh keeps the text of a here-document in a file of its own, under /tmp unless told where.
   const env: Record<string, string> = { TMPDIR: folder, TMPPREFIX: `${folder}/.zsh` };
   for (const name of ["PATH", "HOME", "USER", "LOGNAME", "LANG", "SHELL"])

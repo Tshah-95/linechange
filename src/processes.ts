@@ -1,5 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import { WINDOWS } from "./paths.js";
+import { askNoMore, listedNow, listedSoon } from "./windows.js";
 
 // Which processes belong to a run, so none outlives it. An agent whose worker is killed goes on by
 // itself (one finished its command and wrote its line a second time beside the agent
@@ -38,14 +40,30 @@ const inProc = (): Row[] => {
     }
   });
 };
+/** Windows gives a process the id of its parent for good, also once that id is another's. Nobody is
+ * older than their parent. */
+export function parseWindows(text: string): Row[] {
+  const rows = parse(text);
+  const began = new Map(rows.map((row) => [row.pid, Number(row.began)]));
+  return rows.map((row) =>
+    (began.get(row.parent) ?? 0) > Number(row.began) ? { ...row, parent: 0 } : row,
+  );
+}
 const LINUX = process.platform === "linux";
-const listed = () => (LINUX ? inProc() : parse(execFileSync("/bin/ps", PS, { encoding: "utf8" })));
+const listed = () =>
+  LINUX
+    ? inProc()
+    : WINDOWS
+      ? parseWindows(listedNow())
+      : parse(execFileSync("/bin/ps", PS, { encoding: "utf8" }));
 const listing = async () =>
   LINUX
     ? inProc()
-    : new Promise<Row[]>((done) =>
-        execFile("/bin/ps", PS, { maxBuffer: 1 << 26 }, (_, out) => done(parse(out ?? ""))),
-      );
+    : WINDOWS
+      ? parseWindows(await listedSoon())
+      : new Promise<Row[]>((done) =>
+          execFile("/bin/ps", PS, { maxBuffer: 1 << 26 }, (_, out) => done(parse(out ?? ""))),
+        );
 
 const same = (a: Proc, b: Proc) => a.pid === b.pid && a.began === b.began;
 
@@ -63,13 +81,18 @@ export function family(rows: Row[], known: Proc[]): Proc[] {
   return [...found.values()];
 }
 
+let mine: Proc | null = null;
 export const me = (): Proc => {
-  const row = listed().find((r) => r.pid === process.pid);
-  return { pid: process.pid, began: row?.began ?? "" };
+  mine ??= {
+    pid: process.pid,
+    began: listed().find((r) => r.pid === process.pid)?.began ?? "",
+  };
+  return mine;
 };
 /** Those of them that still run. */
 export function areThere(known: Proc[]): Proc[] {
-  if (!known.length) return [];
+  // We are here, which needs no look.
+  if (known.every((proc) => mine && same(proc, mine))) return known;
   const rows = listed();
   return known.filter((proc) => rows.some((row) => same(row, proc)));
 }
@@ -113,9 +136,11 @@ export class Watched {
   static #look() {
     Watched.#timer ??= setTimeout(async () => {
       const rows = await listing();
-      for (const run of Watched.#all) run.#take(rows);
+      // A look that failed says nothing of who is there.
+      if (rows.length) for (const run of Watched.#all) run.#take(rows);
       Watched.#timer = null;
       if (Watched.#all.size) Watched.#look();
+      else if (WINDOWS) askNoMore();
     }, 1000);
   }
   #take(rows: Row[]) {

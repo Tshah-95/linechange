@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { z } from "zod";
 import type { Config } from "./config.js";
+import { fromHome } from "./paths.js";
 
 // The settings as a TOML file says them: the same names as in config.ts, in snake case. A name it does not
 // know, or a value of the wrong kind, is refused with its place, since a limit that is misspelled is a
@@ -106,6 +106,7 @@ const shape = (path: z.ZodType<string>) => {
         z.string(),
         rate.extend({ long: rate.extend({ over: z.number() }).optional() }),
       ),
+      sandbox: z.enum(["on", "off"]),
       hide: z.array(path),
       programs: z.array(path),
     })
@@ -132,7 +133,7 @@ export function readSettings(file: string): Settings {
   const path = z
     .string()
     .min(1)
-    .transform((said) => resolve(from, said.replace(/^~(?=\/|$)/, homedir())));
+    .transform((said) => resolve(from, fromHome(said)));
   let said: unknown;
   try {
     said = parse(readFileSync(file, "utf8"));

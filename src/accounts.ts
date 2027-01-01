@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Provider } from "./config.js";
+import { fromHome } from "./paths.js";
 import { claudeProgram, codexProgram } from "./programs.js";
 
 // Which account a folder is signed in to, as its provider's own program says. Nothing here reads, copies or
@@ -44,7 +45,7 @@ const asked = (provider: Provider, folder: string, args: string[]) =>
     execFile(
       programOf(provider),
       args,
-      { env: folderEnv(provider, folder), timeout: 20_000 },
+      { env: folderEnv(provider, folder), timeout: 20_000, windowsHide: true },
       (error, out) => done({ ok: !error, out }),
     ),
   );
@@ -88,7 +89,6 @@ export async function accountOf(provider: Provider, folder: string): Promise<Acc
   }
 }
 
-const inHome = (path: string) => path.replace(/^~(?=\/|$)/, homedir());
 /** Folders T3 Code has been given, which it keeps in the same way. */
 function t3Folders(provider: Provider): string[] {
   try {
@@ -100,7 +100,7 @@ function t3Folders(provider: Provider): string[] {
     )
       .filter((one) => one.driver === driver)
       .flatMap(({ config = {} }) => config.shadowHomePath || config.homePath || [])
-      .map(inHome);
+      .map(fromHome);
   } catch {
     return [];
   }

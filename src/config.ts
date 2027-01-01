@@ -91,6 +91,10 @@ export type Config = {
   models: Record<Grade, Record<Provider, string>>;
   /** List prices beside those of src/price.ts, by model. A model without one is refused. */
   prices: Record<string, Price>;
+  /** Whether the system holds an agent's commands to its `access` and keeps them off the network. "off" lets
+   * them reach whatever you can. Windows has none yet, so an agent with a shell runs there only when this
+   * is "off". */
+  sandbox: "on" | "off";
   /** Folders out of every agent's sight, unless its `access` names something inside them. Yours are added
    * to the home folder and the drives, which always are. */
   hide: string[];
@@ -138,6 +142,7 @@ const usual = (): Config => ({
     fast: { claude: "claude-haiku-5-5", codex: "gpt-6-luna" },
   },
   prices: {},
+  sandbox: "on",
   hide: [homedir(), "/Volumes", "/media", ...drives()],
   programs: [
     ".local/share/mise",
