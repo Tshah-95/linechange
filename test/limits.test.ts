@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { defineAgent } from "../src/agent.js";
@@ -226,7 +226,7 @@ claude = "claude-new"
     expect(now.models).toEqual({ ...models, best: { ...models.best, claude: "claude-new" } });
     expect(now.steps).toEqual(steps);
     // What is closed stays closed.
-    expect(now.hide).toEqual(expect.arrayContaining([homedir(), "/data"]));
+    expect(now.hide).toEqual(expect.arrayContaining([homedir(), resolve("/data")]));
   });
 
   it("is refused where a name or a value is wrong, and says where", () => {

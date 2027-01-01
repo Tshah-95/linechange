@@ -56,7 +56,9 @@ describe("what an agent may touch", () => {
     return join(root, name);
   }) as [string, string];
 
-  it("names everything around what is closed, and nothing in it", () => {
+  // Codex gets no folder rules on Windows, where it has no sandbox we use.
+  const rulesOfCodex = it.skipIf(process.platform === "win32");
+  rulesOfCodex("names everything around what is closed, and nothing in it", () => {
     const root = mkdtempSync(join(tmpdir(), "around-"));
     for (const path of ["home/me/.ssh", "home/you", "usr/bin"])
       mkdirSync(join(root, path), { recursive: true });
@@ -88,7 +90,7 @@ describe("what an agent may touch", () => {
     expect(() => rulesFor({ read: [join(root, "typo")] }, work)).toThrow(/not there/);
   });
 
-  it("keeps .env files from Codex, and denies last", () => {
+  rulesOfCodex("keeps .env files from Codex, and denies last", () => {
     const text = profile(rulesFor({ read: [shelf], deny: [shelf] }, work));
     expect(text).toContain(`"${shelf}"="deny"`);
     expect(text).toContain(`"${shelf}/**/.env.*"="deny"`);

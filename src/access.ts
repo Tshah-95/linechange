@@ -1,8 +1,8 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Access } from "./agent.js";
 import { config } from "./config.js";
-import { fromHome } from "./paths.js";
+import { fromHome, realPath } from "./paths.js";
 
 // One rule for both providers. An agent sees the system and the programs `config` names, nothing else
 // of the home folder or the other drives, then what its access names. The most specific path wins.
@@ -20,7 +20,7 @@ export type Rules = {
 const both = (path: string) => {
   const said = resolve(fromHome(path));
   if (!existsSync(said)) throw new Error(`An agent was given a path that is not there: ${path}`);
-  return [...new Set([said, realpathSync(said)])];
+  return [...new Set([said, realPath(said)])];
 };
 
 export function rulesFor(access: Access, folder: string): Rules {

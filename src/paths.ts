@@ -1,9 +1,14 @@
-import { renameSync, writeFileSync } from "node:fs";
+import { realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 
 // Paths as people write them and files as we write them, on Windows too.
 
 export const WINDOWS = process.platform === "win32";
+
+/** Where a path really is. Only the system's own answer puts a whole name in place of one Windows has
+ * shortened, such as `RUNNER~1`. */
+export const realPath = (path: string) =>
+  WINDOWS ? realpathSync.native(path) : realpathSync(path);
 
 /** A path that begins with `~`, from the home folder. */
 export const fromHome = (path: string) => path.replace(/^~(?=[\\/]|$)/, () => homedir());

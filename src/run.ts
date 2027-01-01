@@ -1,12 +1,5 @@
 import { randomBytes } from "node:crypto";
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { rulesFor } from "./access.js";
@@ -35,6 +28,7 @@ import {
   SignedOut,
 } from "./logins.js";
 import { dropMark, type Mark, readMark, thisWorker, writeMark } from "./mark.js";
+import { realPath } from "./paths.js";
 import { rateOf, type Spent, spent } from "./price.js";
 import { stopAll, Watched } from "./processes.js";
 import { isSandboxed } from "./sandbox.js";
@@ -183,7 +177,7 @@ export async function runAgent<In, Out>(
   const own = old?.folder ?? resume?.run.folder ?? join(kept, "work");
   mkdirSync(own, { recursive: true, mode: 0o700 });
   mkdirSync(kept, { recursive: true, mode: 0o700 });
-  const folder = realpathSync(own);
+  const folder = realPath(own);
   const mark: Mark = {
     agent: agent.name,
     id,
