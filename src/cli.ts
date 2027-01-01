@@ -219,9 +219,16 @@ const usable = (rows: Row[]) =>
 
 // --- The commands
 
+/** What this Windows still needs before a Codex agent can use a sign-in. A person has to do it. */
+const windowsLeft = (rows: Row[]) =>
+  WINDOWS && rows.some((r) => r.provider === "codex" && r.used && r.account.signedIn) && !mayLink()
+    ? [DEVELOPER_MODE]
+    : [];
+
 async function doctor(json: boolean) {
   const [rows, box] = await Promise.all([loginsHere(), sandbox()]);
-  const ready = box.ok && usable(rows) > 0;
+  const left = windowsLeft(rows);
+  const ready = box.ok && usable(rows) > 0 && !left.length;
   if (json) {
     const logins = rows.map(({ provider, name, folder, used, account, restsUntil, twin }) => ({
       ...{ provider, name, folder, used, signedIn: account.signedIn },
@@ -229,8 +236,12 @@ async function doctor(json: boolean) {
       sameAccountAs: twin ?? null,
       mend: account.signedIn ? null : loginCommand({ provider, name }),
     }));
-    say(JSON.stringify({ ready, sandbox: box, logins, keys: keysHere() }, null, 2));
-  } else tell(rows, box);
+    const told = { ...box, mend: box.ok ? [] : mendOf(box) };
+    say(JSON.stringify({ ready, sandbox: told, logins, keys: keysHere(), left }, null, 2));
+  } else {
+    tell(rows, box);
+    for (const line of left) say(`\n${bad}  ${line}`);
+  }
   return ready ? 0 : 1;
 }
 
@@ -392,8 +403,7 @@ async function setup(options: {
         (on) => `${loginCommand({ provider: on, name: "" })}   (if you have ${LABEL[on]})`,
       ),
     );
-  if (WINDOWS && !mayLink() && rows.some((r) => r.provider === "codex" && r.used))
-    left.push(DEVELOPER_MODE);
+  left.push(...windowsLeft(rows));
   for (const row of rows) if (row.used && !row.account.signedIn) left.push(loginCommand(row));
   say();
   let proven = true;

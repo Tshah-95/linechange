@@ -11,7 +11,7 @@ The `linechange` command does the setup. Use it instead of working the steps out
 
 ## Set up
 
-Needs Node 22.18 or later (or Bun 1.4 or later), on macOS, Linux or Windows. Windows has no sandbox yet: there, type `npx.cmd` for `npx`, and ask the person before `setup --no-sandbox`, since an agent's commands can then reach everything they can.
+Needs Node 22.18 or later (or Bun 1.4 or later), on macOS, Linux or Windows. **On Windows read [references/windows.md](references/windows.md) before anything else:** it has things only the person can agree to or do.
 
 1. **Add it to the project.** In a new folder run `npm init -y && npm pkg set type=module` first. Then `npm install linechange zod`.
 2. **See what is there:** `npx linechange doctor`. It lists every login with its account and plan, and the command that fixes each problem. `--json` gives the same as data.
@@ -48,6 +48,7 @@ Then run it on something small, read its answer, and check that answer against t
 | The person wants | Read |
 | --- | --- |
 | Many agents at once, one checking another, work that survives a restart | [references/workflows.md](references/workflows.md) |
+| To run on Windows | [references/windows.md](references/windows.md) |
 | Limits per hour or day, more agents per login, other models | [references/settings.md](references/settings.md) |
 
 One agent, or a few started from one script, needs no workflow engine. Don't set up Hatchet unless the work calls for it.

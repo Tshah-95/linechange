@@ -10,7 +10,7 @@ Type `npx.cmd`, since Windows keeps PowerShell from running plain `npx` until it
 
 | You need | Why |
 | --- | --- |
-| Developer Mode (Settings, System, For developers), for Codex | Codex agents share your sign-in through a link to it, and Windows lets a program make one only then. An API key needs none |
+| Developer Mode (search Settings for "developer"), for Codex | Codex agents share your sign-in through a link to it, and Windows lets a program make one only then. An API key needs none |
 | [Git for Windows](https://git-scm.com/downloads/win), if you like | It gives Claude a Bash shell beside PowerShell |
 | A [Hatchet](https://docs.hatchet.run) engine, for workflows | Its engine without Docker has no Windows version. Use Docker Desktop, or an engine on another machine |
 

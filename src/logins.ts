@@ -200,7 +200,7 @@ export function carry(session: string, to: Login) {
 
 /** What a person has to do before Windows lets a program make a link to a file. */
 export const DEVELOPER_MODE =
-  "Turn on Developer Mode in Windows (Settings, System, For developers), so that Codex agents can share your sign-in through a link";
+  'Turn on Developer Mode in Windows (search Settings for "developer"), so that Codex agents can share your sign-in through a link';
 function linkTo(real: string, link: string) {
   try {
     symlinkSync(real, link, "file");
