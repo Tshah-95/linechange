@@ -14,7 +14,7 @@ In hockey, a line change swaps tired players for fresh ones while the puck is st
 Paste this to Claude Code, Codex or any other coding agent:
 
 ```text
-Run `npx skills add Tshah-95/linechange`, then set up linechange for me.
+Run `npx skills add Tshah-95/linechange -y`, then set up linechange for me.
 ```
 
 It does everything except the sign-ins, which only you can do. To do it yourself:
