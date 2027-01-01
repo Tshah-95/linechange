@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -6,6 +6,7 @@ import { z } from "zod";
 import { rulesFor } from "../src/access.js";
 import { defineAgent } from "../src/agent.js";
 import { around, profile } from "../src/codex.js";
+import { added, codexCompactions } from "../src/compactions.js";
 import { config } from "../src/config.js";
 import { once } from "../src/hatchet.js";
 import { claudeCalls, codexCalls, PRICES, priceOf, rateOf } from "../src/price.js";
@@ -210,5 +211,40 @@ describe("a run's processes", () => {
   it("are told on Linux by the tick they started in, whatever their program is called", () => {
     const stat = "4242 (a (b) c) S 17 4242 4242 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 98765 0 0";
     expect(parseStat(stat)).toEqual({ pid: 4242, parent: 17, began: "98765" });
+  });
+});
+
+describe("an agent whose memory fills", () => {
+  const line = (type: string, second: number, payload: object) =>
+    `${JSON.stringify({ timestamp: `2027-01-01T08:00:${second}Z`, type, payload })}\n`;
+  const count = (second: number, total_tokens: number) =>
+    line("event_msg", second, {
+      type: "token_count",
+      info: { last_token_usage: { total_tokens } },
+    });
+
+  it("is noted on Codex once, with its size before and after", () => {
+    const seen = codexCompactions();
+    expect(seen.take(count(10, 449_000) + line("compacted", 40, { message: "" }))).toEqual([]);
+    expect(seen.take(count(41, 20_000) + count(50, 30_000))).toEqual([
+      { type: "compacts", before: 449_000, after: 20_000, seconds: 30 },
+    ]);
+    expect(seen.rest()).toEqual([]);
+  });
+
+  it("is not noted where a page only speaks of it", () => {
+    const seen = codexCompactions();
+    const page = line("response_item", 10, { output: 'the word "compacted" and "token_count"' });
+    expect([...seen.take(page), ...seen.rest()]).toEqual([]);
+  });
+
+  it("reads a file from where it left off, and no half line", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "added-")), "a.jsonl");
+    const fresh = added(() => file);
+    writeFileSync(file, "é one\ntw");
+    expect(fresh()).toBe("é one\n");
+    appendFileSync(file, "o\n");
+    expect(fresh()).toBe("two\n");
+    expect(fresh()).toBe("");
   });
 });

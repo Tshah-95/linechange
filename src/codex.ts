@@ -4,8 +4,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Codex, type ThreadItem } from "@openai/codex-sdk";
 import type { Rules } from "./access.js";
+import { added, codexCompactions } from "./compactions.js";
 import { type Answer, type Job, plainEnv } from "./events.js";
 import { codexHome, keyOf, LoginLimited, SignedOut } from "./logins.js";
+import { written } from "./price.js";
 import { SERVER } from "./tools.js";
 
 // An agent on the Codex SDK, in a home of its own (codexHome). Its ways that this file settles:
@@ -138,6 +140,11 @@ export async function askCodex(job: Job): Promise<Answer> {
     ? codex.resumeThread(job.session, options)
     : codex.startThread(options);
 
+  const compactions = codexCompactions();
+  const fresh = added(() => (thread.id ? written(job.login, thread.id) : null));
+  // What an earlier turn already told.
+  if (job.session) compactions.take(fresh());
+
   let began = false;
   let said = "";
   const fail = (message: string): never => {
@@ -183,6 +190,7 @@ export async function askCodex(job: Job): Promise<Answer> {
       signal: job.signal,
     });
     for await (const event of events) {
+      for (const compacts of compactions.take(fresh())) job.onEvent(compacts);
       if (event.type === "thread.started") {
         job.onProcess(Number(readFileSync(pid, "utf8")));
         job.onSession(event.thread_id);
@@ -192,6 +200,8 @@ export async function askCodex(job: Job): Promise<Answer> {
       // It says so each time it tries again, and fails the turn if none of them works.
       else if (event.type === "error" && !/^reconnecting/i.test(event.message)) fail(event.message);
     }
+    for (const compacts of [...compactions.take(fresh()), ...compactions.rest()])
+      job.onEvent(compacts);
   } catch (error) {
     if (job.signal.aborted) throw job.signal.reason;
     if (error instanceof LoginLimited) throw error;

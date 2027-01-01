@@ -1,5 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { rulesFor } from "./access.js";
@@ -53,6 +60,8 @@ export type AgentRun<Out = unknown> = {
   seconds: number;
   /** How often it was started: more than once if a worker or a login gave out under it. */
   starts: number;
+  /** How often its memory was full and cut down to a summary, every start counted. */
+  compactions: number;
 };
 
 /** A run that must not be tried again: it would end the same way, or cost as much again. */
@@ -290,6 +299,14 @@ export async function runAgent<In, Out>(
     }
   };
 
+  /** From the file, which holds what an earlier worker saw too. */
+  const compactions = () => {
+    const file = join(kept, "events.jsonl");
+    if (!existsSync(file)) return 0;
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter((line) => line && JSON.parse(line).type === "compacts").length;
+  };
   const outcome = () => {
     const { dollars, ...usage } = price() ?? {
       calls: 0,
@@ -303,6 +320,7 @@ export async function runAgent<In, Out>(
       dollars,
       seconds: Math.round((Date.now() - started) / 1000),
       starts: mark.starts + (mark.moves ?? 0),
+      compactions: compactions(),
     };
   };
   try {

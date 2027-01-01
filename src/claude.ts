@@ -118,7 +118,15 @@ export async function askClaude(job: Job): Promise<Answer> {
     })) {
       if (message.type === "system" && message.subtype === "init")
         job.onSession(message.session_id);
-      else if (message.type === "system" && message.subtype === "api_retry") {
+      else if (message.type === "system" && message.subtype === "compact_boundary") {
+        const { pre_tokens, post_tokens, duration_ms } = message.compact_metadata;
+        job.onEvent({
+          type: "compacts",
+          before: pre_tokens,
+          after: post_tokens ?? null,
+          seconds: duration_ms === undefined ? null : Math.round(duration_ms / 1000),
+        });
+      } else if (message.type === "system" && message.subtype === "api_retry") {
         // It would try a refused key ten times, over minutes. A sign-in that is being renewed needs one.
         if (message.error === "authentication_failed" && message.attempt > 2)
           throw new SignedOut(job.login.name);

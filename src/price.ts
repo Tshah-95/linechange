@@ -126,7 +126,8 @@ export function codexCalls(text: string, model: string): Call[] {
 }
 
 const found = new Map<string, string>();
-function written(login: Login, session: string): string | null {
+/** The file a login's conversation is written down in. */
+export function written(login: Login, session: string): string | null {
   // By login too: a conversation that moved is longer where it went.
   const key = `${login.path} ${session}`;
   const known = found.get(key);

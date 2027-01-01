@@ -8,7 +8,9 @@ export type AgentEvent =
   | { type: "uses"; id: string; tool: string; input: unknown }
   | { type: "gets"; id: string; ok: boolean; output: string }
   /** Ours: the run went on after a stop, or on another login. */
-  | { type: "goes on"; why: string };
+  | { type: "goes on"; why: string }
+  /** Its memory was full, and its provider put a summary in place of the older part. In tokens. */
+  | { type: "compacts"; before: number; after: number | null; seconds: number | null };
 
 /** What a provider is given: an agent's settings, worked out for one run. */
 export type Job = {

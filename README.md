@@ -176,6 +176,10 @@ Each run keeps `~/.linechange/runs/<agent>/<run>/`: `run.json` (what it was give
   the run waits, and its minutes stand still. One that is signed out is passed over, and tried again after half an hour.
 - **Nothing outlives its run.** Every process an agent starts is noted each second and stopped when the run ends, however it ends. A command
   begun in the last second before a hard kill, by an agent that then died too, can be missed.
+- **A full memory** is cut down by the provider itself, to a summary: Claude near 370,000 tokens, Codex near 450,000 on its larger models (Jan 1,
+  2027). Each time is a `compacts` line in `events.jsonl`, with the tokens before and after, and `compactions` in the result counts them. The
+  instructions and the folder stay, and what the agent only meant to remember may not. Nothing is added to its prompt about it: whether it keeps
+  notes, and how, is yours to say in `instructions`.
 - **Every run has a price**, on both providers: `src/price.ts` reads each model call from the written conversation and prices it from its
   table, so a run that failed or was cut off is priced too, and `limits.dollars` holds on both. It is list price: about
   what an API key is billed, and for comparing on a subscription. A model without a price is refused before it starts: add it to `prices`. Claude's own
