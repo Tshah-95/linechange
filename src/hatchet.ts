@@ -199,7 +199,8 @@ export type Asked = {
  * a name that is only like it, so it finds another version's workflow and says nothing. */
 async function idOf(hatchet: Hatchet, workflow: string): Promise<string | undefined> {
   const name = `${hatchet.config.namespace ?? ""}${workflow}`;
-  const { rows } = await hatchet.workflows.list({ name });
+  // It gives every name that begins so, each step's among them, and fifty unless told.
+  const { rows } = await hatchet.workflows.list({ name, limit: 1000 });
   return rows?.find((row) => row.name === name)?.metadata.id;
 }
 
