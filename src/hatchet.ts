@@ -149,7 +149,7 @@ export type Check<Out> = {
   say?: (wrong: string[]) => string;
 };
 
-/** An agent's run as a workflow gets it: its last, with the price of every round. */
+/** An agent's run as a workflow gets it: its last, with the price and the time of every round. */
 export type StepRun<Out = unknown> = AgentRun<Out> & {
   /** What its check still finds wrong. */
   wrong: string[];
@@ -416,7 +416,7 @@ export class Flow {
     run: AgentRun<Out>,
     given: Omit<Step<In>, "resume" | "on"> & Check<Out>,
   ): Promise<StepRun<Out>> {
-    return this.#mend(this.#key(), task, { ...run, dollars: 0 }, given);
+    return this.#mend(this.#key(), task, { ...run, dollars: 0, seconds: 0 }, given);
   }
 
   async #mend<In, Out>(
@@ -427,10 +427,10 @@ export class Flow {
   ): Promise<StepRun<Out>> {
     const { check, say, rounds: most = config().steps.rounds, ...rest } = given;
     let run = first;
-    let { dollars } = first;
+    let { dollars, seconds } = first;
     for (let rounds = 1; ; rounds++) {
       const wrong = await check(run, this.#own(`${key}.${rounds}.`));
-      if (!wrong.length || rounds >= most) return { ...run, dollars, wrong, rounds };
+      if (!wrong.length || rounds >= most) return { ...run, dollars, seconds, wrong, rounds };
       run = await this.#agent(`${key}.${rounds}`, task, {
         ...rest,
         resume: {
@@ -441,6 +441,7 @@ export class Flow {
         },
       });
       dollars += run.dollars;
+      seconds += run.seconds;
     }
   }
 

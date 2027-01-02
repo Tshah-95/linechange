@@ -46,6 +46,7 @@ const run = async (workflow: Any, input: Any, answers = new Map<string, Any>(), 
         ? {
             output: { n: (given.resume?.run.output.n ?? given.input.n) + 1 },
             dollars: cost,
+            seconds: 10,
             on: given.on,
           }
         : await task.fn(given, { abortController: new AbortController() });
@@ -86,7 +87,13 @@ describe("a step with a check", () => {
 
   it("sends the work back until nothing is wrong, and counts every round's price", async () => {
     const { out, asked } = await run(mends, { from: [0], rounds: 5 });
-    expect(out.runs[0]).toMatchObject({ output: { n: 3 }, wrong: [], rounds: 3, dollars: 3 });
+    expect(out.runs[0]).toMatchObject({
+      output: { n: 3 },
+      wrong: [],
+      rounds: 3,
+      dollars: 3,
+      seconds: 30,
+    });
     // The checker's three as well.
     expect(out.dollars).toBe(6);
     const back = asked.filter((a) => a.name === "agent-writer" && a.input.resume);
