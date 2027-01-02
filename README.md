@@ -59,7 +59,7 @@ run.dollars; // what it would have cost at list price
 - **Agents see only what you name.** The rest of your home folder, and every `.env` file, stays out of reach.
 - **Crashes don't lose work.** A run picks up from its last action, and no process is left behind.
 - **Pause and play.** `npx linechange pause` stops agents where they are and frees their memory. `play` lets them go on, with everything they remember.
-- **A person in the loop.** A workflow can stop to ask you something and open a [T3 Code](https://github.com/pingdotgg/t3code) thread for it. Look into it there with an agent, which then fills in the typed answer, and the workflow goes on.
+- **A person in the loop.** A workflow can stop to ask you something and open a [T3 Code](https://github.com/pingdotgg/t3code) thread for it. Look into it there with an agent, which then fills in the typed answer, and the workflow goes on. Or run many agents from one thread and answer for each as it finishes.
 - **Limits in one file.** Set how many agents run at once, or how many agents or dollars an hour, a day or a week.
 - **Workflows, when you need them.** Run many agents at once, have one check another, and send work back with what is wrong. Start them on a schedule or an event, and let one wait for your answer. These run on [Hatchet](https://docs.hatchet.run).
 

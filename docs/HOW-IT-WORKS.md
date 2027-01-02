@@ -44,6 +44,8 @@ The question and its type are kept on this machine, and then whatever goes with 
 
 `npx linechange answer` checks the answer against the type before the workflow goes on, so an agent can fill it in for you without a password to the engine. It is told to wait until you have decided, and to keep your own words with the answer. Nothing but that instruction stops it from answering early: don't let a question alone guard something you couldn't undo.
 
+A question can also go to a thread that is there already, such as the one that started the workflow. The worker that waits for the answer looks whether that thread is free, and tells it of every question that waits, in one message. It looks again every ten seconds while the thread is at work or waits for its person. If T3 Code is down, the questions stay in the list and are told once it is back.
+
 ## When a run gets old
 
 Runs are deleted 30 days after anything last happened in them, with the answers their workflow kept and Codex's conversations. Set `keep_days` to another number, or to `"forever"`. A run that is at work or paused stays. linechange looks once a day, when something starts.

@@ -60,10 +60,11 @@ export const outlineDocuments = defineWorkflow({
 | `uses.code(name, fn)` | A step that is plain code. It starts over if it is cut off, so it must be safe to run twice |
 | `flow.step(task, { input, on?, grade?, effort? })` | Runs one agent and gives its typed answer |
 | `flow.fanOut(task, steps)` | Runs one agent over many inputs at once. Each answer comes back beside its input. One that fails is listed under `failed` and stops nothing |
+| `flow.each(inputs, async (input, flow) => ...)` | The same for work of several steps, each input at its own pace ([below](#many-at-once-each-at-its-own-pace)) |
 | `check` on a step | Looks at the work and returns a line for each thing that is wrong. Those go back to the same agent, which still remembers its work, for up to `rounds` rounds |
 | `flow.mend(task, run, { input, check })` | The same check for work done earlier |
 | `flow.code(task, input)` | Runs a code step |
-| `uses.ask(name, { answer, opens? })`, `flow.ask(ask, { question, context?, title?, within? })` | Asks a person, and gives their typed answer ([below](#ask-a-person)) |
+| `uses.ask(name, { answer, opens? })`, `flow.ask(ask, { question, context?, title?, within?, tell?, unless? })` | Asks a person, and gives their typed answer ([below](#ask-a-person)) |
 | `flow.waitFor(event, { within?, type? })` | Waits for an event ([below](#wait-for-an-event)) |
 | `flow.sleep("2h")` | Waits for a time |
 | `flow.dollars` | What its agents have cost so far, at list price |
@@ -139,9 +140,44 @@ build: (uses) => {
 - **`opens` is any function.** It gets the question, and can show a notification or send a message. What it returns is kept, and given to the run's next question as `before`. If it fails, the question is still in the list.
 - **Without `opens`** the settings decide (`[ask.t3]`), and otherwise it is only in the list: `npx linechange questions`, then `npx linechange answer <question> '<json>'`. Run both in the project's folder.
 - **An answer that does not fit its type** is refused with what is wrong, and the question stays open.
-- **`null`** means that `within` was over. Without `within` it waits as long as the workflow may take, which is a week unless the workflow's own `within` or `workflow_time` in the settings says more.
+- **`null`** means that `within` was over, or that `unless` was aborted. Without `within` it waits as long as the workflow may take, which is a week unless the workflow's own `within` or `workflow_time` in the settings says more.
 - **To go on meanwhile,** leave out the `await`, and wait for the answer where it is needed.
 - The answer has to be given on the machine where the worker runs. Ask in the workflow itself, not inside a `check`.
+
+## Many at once, each at its own pace
+
+`flow.each` does several steps for each of many inputs, side by side. Each gets a `flow` of its own, so one can be asked about while the others still work, and go round again without holding them up:
+
+```ts
+return async ({ files, thread }, flow) => {
+  const over = new AbortController();
+  const { done, failed } = await flow.each(files, async (file, flow) => {
+    let draft = await flow.step(write, { input: { file } });
+    for (let round = 1; round <= 5; round++) {
+      const said = await flow.ask(review, {
+        title: file,
+        question: "Is this one good?",
+        context: draft.output.summary,
+        tell: thread,
+        unless: over.signal,
+      });
+      if (said?.next === "stop") over.abort();
+      if (said?.next !== "again") break;
+      draft = await flow.step(write, { input: { file, note: said.note } });
+    }
+    return draft.output;
+  });
+  // `done` has each input with its answer, once all are through.
+};
+```
+
+- **`tell`** is a thread in T3 Code that hears of the question, in place of what `opens` would open. Give it the one that starts the workflow: a command run by an agent in T3 Code finds it in `T3CODE_THREAD_ID`, and puts it in the workflow's input. So one thread can look after many at once, and nobody has to keep looking.
+- **What comes together is told together.** While that thread is at work its questions wait, and then it gets them in one message. Nothing is sent while it waits for its person, because T3 Code would take the message for their answer.
+- **If the thread was archived or deleted,** a new one opens in its project, with the same model.
+- **`unless`** takes back a question that no longer matters, such as all the others once somebody said to stop.
+- **To say how it ended,** run `sayInT3(thread, text)` from `linechange` in a code step.
+- **Use the `flow` each one is given,** not the outer one.
+- **A new agent or the same?** `resume` sends work back to the agent that did it. After hours of work its memory has been cut down to a summary, so a new one that gets the files, what was left open and the person's note often does better.
 
 ## Wait for an event
 
@@ -171,7 +207,7 @@ An agent that finished can go on with what came, and still remembers its work: `
 A workflow that restarts runs its code again from the top and gets the finished answers back in the order they were asked for. So:
 
 1. **Ask for steps by what the input and the answers say,** never by the clock, a random number, or which step finished first.
-2. **Inside a `check`, use the `flow` it is given,** not the outer one.
+2. **Inside a `check` or `each`, use the `flow` it is given,** not the outer one.
 3. **Give every loop a last round.**
 
 ## Run it
