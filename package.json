@@ -1,6 +1,6 @@
 {
   "name": "linechange",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Run Claude and Codex agents on your own subscriptions. When one hits its limit, the next takes over mid-task.",
   "keywords": [
     "agents",
