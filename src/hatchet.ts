@@ -218,16 +218,18 @@ async function known(hatchet: Hatchet, workflow: string, seconds = 60): Promise<
 export async function unfinished(hatchet: Hatchet, workflow: string): Promise<number> {
   const id = await idOf(hatchet, workflow);
   if (!id) return 0;
-  const { rows } = await hatchet.runs.list({
-    workflowNames: [`${hatchet.config.namespace ?? ""}${workflow}`],
+  // By its id. Its own client looks a name up among the first fifty that begin so, and takes another where it
+  // is not there: a long workflow's workers then saw nobody at work, and left while it ran.
+  const { data } = await hatchet.api.v1WorkflowRunList(hatchet.tenantId, {
+    workflow_ids: [id],
     // As long as one may take.
-    since: new Date(Date.now() - 8 * 86_400_000),
+    since: new Date(Date.now() - 8 * 86_400_000).toISOString(),
     statuses: ["QUEUED", "RUNNING"] as never,
-    includePayloads: false,
-    onlyTasks: false,
+    include_payloads: false,
+    only_tasks: false,
     limit: 100,
   });
-  return rows.length;
+  return data.rows.length;
 }
 
 /** When a workflow was asked for. The engine can take a moment to show one that is new. */

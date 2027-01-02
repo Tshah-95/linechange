@@ -12,6 +12,7 @@ import {
   type Hatchet,
   type StartsOn,
   start,
+  unfinished,
 } from "../src/hatchet.js";
 
 // The engine, as far as a workflow can tell: it gives back what a step answered under the same key.
@@ -329,6 +330,13 @@ describe("starting a workflow", () => {
         ...t,
         runNoWait: async () => ({ getWorkflowRunId: async () => "w1" }),
       }),
+      tenantId: "t1",
+      // One run of the workflow itself is at work, and none of its steps.
+      api: {
+        v1WorkflowRunList: async (_: string, { workflow_ids }: { workflow_ids: string[] }) => ({
+          data: { rows: workflow_ids.includes("long") ? [{}] : [] },
+        }),
+      },
       workflows: {
         list: async ({ name, limit = 50 }: { name: string; limit?: number }) => ({
           rows: all
@@ -343,6 +351,8 @@ describe("starting a workflow", () => {
     const names = named(80);
     const all = [...names.map((n) => `long-${n}`), "long"];
     expect((await start(listing(all), steps(names), {})).id).toBe("w1");
+    // Its workers stay while it runs.
+    expect(await unfinished(listing(all), "long")).toBe(1);
   });
   it("says at once what keeps it from being built", async () => {
     await expect(start(listing([]), steps(["part", "part"]), {})).rejects.toThrow(
