@@ -205,8 +205,9 @@ const agent = (minutes: number) =>
 
 describe("an agent's minutes", () => {
   it("are counted over all its starts", async () => {
-    // Asking Windows for its processes takes up to a second, which is the agent's time too.
-    const slow = process.platform === "win32" ? 2.5 : 1;
+    // Three starts of 1.1 are more than 3, and two are 0.8 less: that much, times `slow`, is there for what a start
+    // takes beside. Asking Windows for its processes takes a second and more, which is the agent's time too.
+    const slow = process.platform === "win32" ? 5 : 1;
     const mark = join(root, "mark.json");
     let starts = 0;
     PROVIDERS.claude = (job) =>
@@ -216,7 +217,7 @@ describe("an agent's minutes", () => {
         setTimeout(() => {
           job.onEvent({ type: "uses", id: "1", tool: "x", input: {} });
           fail(new Error("worker died"));
-        }, 1200 * slow);
+        }, 1100 * slow);
         job.signal.addEventListener("abort", () => fail(job.signal.reason));
       });
     const again = () => runAgent(agent(0.05 * slow), {}, { mark });
