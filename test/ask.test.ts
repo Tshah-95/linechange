@@ -207,7 +207,9 @@ describe.skipIf(process.platform === "win32")("a question in T3 Code", () => {
     await vi.waitFor(() => expect(openQuestions()[0]?.question).toBe("And now?"), {
       timeout: 3000,
     });
-    expect(log()).toContain("ARGS thread send t-9 - --json");
+    await vi.waitFor(() => expect(log()).toContain("ARGS thread send t-9 - --json"), {
+      timeout: 3000,
+    });
     await answerQuestion(openQuestions()[0]?.ref as string, { ...good, next: "go" });
     expect((await out).map((answer) => answer?.next)).toEqual(["again", "go"]);
   });

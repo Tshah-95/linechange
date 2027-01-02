@@ -31,9 +31,26 @@ create table if not exists used (run text not null, workflow text not null, prov
 create index if not exists used_at on used (at);
 create index if not exists used_run on used (run);
 create table if not exists held (what text primary key, at real not null) strict;
-create table if not exists asks (ref text primary key, at real not null, seen real not null, until real, state text not null, workflow text not null, run text not null, title text not null, question text not null, context text not null, schema text not null, answer text, said text, wrong text, opened text) strict;
+create table if not exists asks (ref text primary key, at real not null, seen real not null, until real, state text not null, workflow text not null, run text not null, title text not null, question text not null, context text not null, schema text not null, answer text, said text, wrong text, opened text, tell text, told real) strict;
 create table if not exists cleaned (n integer primary key check (n = 1), at real not null) strict;
 `;
+
+/** Columns a ledger of an earlier version has not. Of two workers that start at once, the second finds them there. */
+function later(d: DatabaseSync) {
+  const has = (
+    d.prepare("select name from pragma_table_info('asks')").all() as { name: string }[]
+  ).map(({ name }) => name);
+  for (const [name, type] of [
+    ["tell", "text"],
+    ["told", "real"],
+  ] as const)
+    if (!has.includes(name))
+      try {
+        d.exec(`alter table asks add column ${name} ${type}`);
+      } catch (error) {
+        if (!/duplicate column/.test((error as Error).message)) throw error;
+      }
+}
 
 /** Node 22 warns that its SQLite is new each time it is loaded, which is nothing a person can act on. */
 function sqlite() {
@@ -57,6 +74,7 @@ export function db(): DatabaseSync {
       "pragma busy_timeout = 10000; pragma journal_mode = wal; pragma synchronous = normal;",
     );
     one.exec(TABLES);
+    later(one);
     open.set(state, one);
   }
   return one;

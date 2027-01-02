@@ -10,6 +10,10 @@ import { db, pause } from "./ledger.js";
 // fills in the answer. The answer has a type, so the workflow goes on from it as from any step's.
 
 const LOOK_MS = 500;
+/** What is asked within this time is told together. */
+const GATHER_MS = 5_000;
+/** How often a thread that could not be told is tried again. */
+const AGAIN_MS = 10_000;
 /** How often a workflow says that it still waits. */
 const SEEN_MS = 60_000;
 
@@ -36,7 +40,7 @@ export type Question = {
 /** Opens something for a question and gives its name, or only tells of it. */
 export type Opens = (question: Question) => Promise<string | undefined> | string | undefined;
 
-type State = "open" | "answered" | "taken" | "late" | "stopped";
+type State = "open" | "answered" | "taken" | "late" | "withdrawn" | "stopped";
 type Row = {
   ref: string;
   at: number;
@@ -53,6 +57,8 @@ type Row = {
   said: string | null;
   wrong: string | null;
   opened: string | null;
+  tell: string | null;
+  told: number | null;
 };
 const row = (ref: string) =>
   db().prepare("select * from asks where ref = ?").get(ref) as Row | undefined;
@@ -83,22 +89,25 @@ export type Asking = Pick<Question, "ref" | "title" | "question" | "context" | "
   workflow: string;
   run: string;
   within?: number;
+  /** A thread that is told of it, in place of what would be opened. */
+  tell?: string;
 };
 /** Keeps a question, and opens what goes with it. Asked a second time it is the same question. */
 export async function putQuestion(asking: Asking, opens?: Opens): Promise<void> {
-  const { ref, title, question, context, schema, workflow, run, within } = asking;
+  const { ref, title, question, context, schema, workflow, run, within, tell } = asking;
   const now = Date.now();
   db()
     .prepare(
-      `insert or ignore into asks (ref, at, seen, until, state, workflow, run, title, question, context, schema)
-       values (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`,
+      `insert or ignore into asks (ref, at, seen, until, state, workflow, run, title, question, context, schema, tell)
+       values (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       ...[ref, now, now, within === undefined ? null : now + within],
-      ...[workflow, run, title, question, context, JSON.stringify(schema)],
+      ...[workflow, run, title, question, context, JSON.stringify(schema), tell ?? null],
     );
   const kept = row(ref) as Row;
-  if (kept.opened || kept.state !== "open" || !opens) return;
+  // Whoever waits for the answer tells the thread, once it can hear it.
+  if (kept.opened || kept.state !== "open" || !opens || tell) return;
   const last = db()
     .prepare(
       "select opened from asks where run = ? and opened is not null order by at desc limit 1",
@@ -118,14 +127,19 @@ export async function putQuestion(asking: Asking, opens?: Opens): Promise<void> 
   }
 }
 
-/** Waits until a question has an answer of its type, or its time is over. */
-export async function settled(ref: string, type: z.ZodType, signal?: AbortSignal): Promise<void> {
+/** Waits until a question has an answer of its type, its time is over, or it is asked no more. */
+export async function settled(
+  ref: string,
+  type: z.ZodType,
+  signal?: AbortSignal,
+  unless?: AbortSignal,
+): Promise<void> {
   try {
     for (;;) {
       const now = Date.now();
       const kept = row(ref);
       if (!kept) throw new Error(`The question ${ref} is not on this machine.`);
-      if (kept.state === "taken" || kept.state === "late") return;
+      if (["taken", "late", "withdrawn"].includes(kept.state)) return;
       // Its worker was told to stop, and another has taken the workflow up.
       if (kept.state === "stopped") change(ref, ["stopped"], "open");
       if (kept.state === "answered") {
@@ -134,7 +148,9 @@ export async function settled(ref: string, type: z.ZodType, signal?: AbortSignal
         else change(ref, ["answered"], "open", { wrong: z.prettifyError(fits.error) });
         continue;
       }
+      if (unless?.aborted && change(ref, ["open"], "withdrawn")) return;
       if (kept.until !== null && now >= kept.until && change(ref, ["open"], "late")) return;
+      if (kept.tell && !kept.opened && now - kept.at >= GATHER_MS) void tellOnce(kept.tell);
       if (now - kept.seen > SEEN_MS)
         db().prepare("update asks set seen = ? where ref = ?").run(now, ref);
       await pause(LOOK_MS, signal);
@@ -144,7 +160,7 @@ export async function settled(ref: string, type: z.ZodType, signal?: AbortSignal
     throw error;
   }
 }
-/** What was answered, as it was given; null if nobody did in time. */
+/** What was answered, as it was given; null if nobody did in time, or it was asked no more. */
 export function takenAnswer(ref: string): { answer: unknown } | null {
   const kept = row(ref);
   return kept?.state === "taken" ? { answer: JSON.parse(kept.answer as string) } : null;
@@ -181,6 +197,7 @@ export async function answerQuestion(
       {
         ...{ answered: `${ref} has an answer already.`, taken: `${ref} has an answer already.` },
         ...{ late: `The time for ${ref} is over, and its workflow went on without an answer.` },
+        ...{ withdrawn: `${ref} is asked no more: its workflow went on without an answer.` },
         ...{ stopped: `The workflow that asked ${ref} was stopped.` },
       }[(row(ref) as Row).state as Exclude<State, "open">],
     );
@@ -226,24 +243,27 @@ The answer is JSON of this shape. If it does not fit, the command says what is w
 ${JSON.stringify(q.schema, null, 2)}
 \`\`\``;
 
+/** The `t3` command on a thread. */
+const t3 = (args: string[], input = "") =>
+  new Promise<string>((done, fail) => {
+    const child = execFile(
+      "t3",
+      ["thread", ...args, "--json"],
+      { timeout: 60_000, maxBuffer: 1 << 24 },
+      (error, out, err) =>
+        error ? fail(new Error(err.trim().slice(-500) || error.message)) : done(out),
+    );
+    child.stdin?.end(input);
+  });
+
 /** Opens a thread of T3 Code for a question. The questions of one run share a thread. */
 export const inT3 =
   ({ project, provider, model, say = opening }: T3): Opens =>
   async (question) => {
-    const t3 = (...args: string[]) =>
-      new Promise<string>((done, fail) => {
-        const child = execFile(
-          "t3",
-          ["thread", ...args, "--json"],
-          { timeout: 60_000, maxBuffer: 1 << 24 },
-          (error, out, err) =>
-            error ? fail(new Error(err.trim().slice(-500) || error.message)) : done(out),
-        );
-        child.stdin?.end(say(question));
-      });
+    const said = say(question);
     if (question.before)
       try {
-        await t3("send", question.before, "-");
+        await t3(["send", question.before, "-"], said);
         return question.before;
       } catch {
         // The thread is gone: a new one.
@@ -252,7 +272,7 @@ export const inT3 =
       ...(provider ? ["--provider", provider] : []),
       ...(model ? ["--model", model] : []),
     ];
-    return JSON.parse(await t3("start", project, "-", "--title", question.title, ...chosen))
+    return JSON.parse(await t3(["start", project, "-", "--title", question.title, ...chosen], said))
       .threadId as string;
   };
 
@@ -261,3 +281,157 @@ export const usually = (): Opens | undefined => {
   const { t3 } = config().ask;
   return t3 && inT3(t3);
 };
+
+// --- A thread that is told
+
+type Thread = {
+  projectId?: string;
+  status?: string;
+  archived?: boolean;
+  pendingRequestCount?: number;
+  providerInstanceId?: string;
+  model?: string;
+};
+const BUSY = ["queued", "preparing", "starting", "running"];
+const look = async (thread: string): Promise<Thread | null> => {
+  try {
+    return JSON.parse(await t3(["show", thread, "--messages", "1"])).thread as Thread;
+  } catch (error) {
+    // T3 itself may be down: that is no thread gone.
+    if (/no longer available|not found/i.test((error as Error).message)) return null;
+    throw error;
+  }
+};
+/** A thread that waits for its person takes the next message as their answer, so none is sent to it then. */
+const waits = (thread: Thread) => thread.status === "waiting" || !!thread.pendingRequestCount;
+
+/** What a thread is told of questions that came while it was at work: each by itself, then how to answer, once. */
+export function openings(all: Omit<Question, "before">[]): string {
+  const shapes = new Map<string, string[]>();
+  for (const q of all) {
+    const shape = JSON.stringify(q.schema, null, 2);
+    shapes.set(shape, [...(shapes.get(shape) ?? []), q.ref]);
+  }
+  const flows = [...new Set(all.map((q) => `\`${q.workflow}\` (run ${q.run})`))].join(" and ");
+  return `${flows} waits for ${all.length === 1 ? "an answer" : `${all.length} answers`} from the person in this thread. What else it does goes on meanwhile, and more questions can come.
+
+${all
+  .map(
+    (q) => `## ${q.title}
+
+${[q.question, q.context].filter(Boolean).join("\n\n")}
+
+${q.until ? `It goes on without an answer at ${q.until}. ` : ""}Answer with:
+
+\`\`\`
+${q.answer} --file <answer.json> --said "<what they told you, in their own words>"
+\`\`\``,
+  )
+  .join("\n\n")}
+
+## How this goes on
+
+Tell them in short what came, and look into whatever they ask about. Answer a question only once they have told you what they want for it, now or earlier in this thread. Show them the answer first if you had to guess at any part. Each question is answered by itself, in any order.
+
+${[...shapes]
+  .map(
+    ([shape, refs]) =>
+      `The answer${shapes.size > 1 ? ` to ${refs.join(", ")}` : ""} is JSON of this shape. If it does not fit, the command says what is wrong.
+
+\`\`\`json
+${shape}
+\`\`\``,
+  )
+  .join("\n\n")}`;
+}
+
+/** Tells a thread of all that waits for it, in one message, unless it is at work: then it is looked at again.
+ * A thread that was archived or deleted has nobody in it, so a new one is opened in its project. */
+async function tellThread(tell: string): Promise<void> {
+  const untold = "tell = ? and state = 'open' and opened is null and (told is null or told < ?)";
+  const waiting = () =>
+    db()
+      .prepare(`select * from asks where ${untold} order by at`)
+      .all(tell, Date.now() - 3 * SEEN_MS) as Row[];
+  if (!waiting().length) return;
+  // Where a new thread took its place, those after it go there too.
+  const moved = db()
+    .prepare(
+      "select opened from asks where tell = ? and opened is not null order by told desc limit 1",
+    )
+    .get(tell) as { opened: string } | undefined;
+  const to = moved?.opened ?? tell;
+  const thread = await look(to);
+  const there = !!thread && !thread.archived;
+  if (there && (waits(thread) || BUSY.includes(thread.status ?? ""))) return;
+  const project = thread?.projectId ?? config().ask.t3?.project;
+  if (!there && !project)
+    throw new Error(`the thread ${to} is gone, and \`[ask.t3]\` names no project for a new one`);
+
+  // Several workers can wait for answers at once: each question is told by the one that marks it.
+  const now = Date.now();
+  const mine = waiting().filter(
+    ({ ref }) =>
+      db()
+        .prepare(`update asks set told = ? where ref = ? and ${untold}`)
+        .run(now, ref, tell, now - 3 * SEEN_MS).changes,
+  );
+  if (!mine.length) return;
+  const said = openings(
+    mine.map((q) => ({
+      ...{ ref: q.ref, title: q.title, question: q.question, context: q.context },
+      ...{ schema: JSON.parse(q.schema), workflow: q.workflow, run: q.run },
+      until: q.until === null ? null : new Date(q.until).toISOString(),
+      answer: answerWith(q.ref),
+    })),
+  );
+  const set = (what: string, ...values: (string | number | null)[]) => {
+    for (const { ref } of mine)
+      db()
+        .prepare(`update asks set ${what} where ref = ?`)
+        .run(...values, ref);
+  };
+  try {
+    let opened = to;
+    if (there) await t3(["send", to, "-"], said);
+    else {
+      const { provider, model } = config().ask.t3 ?? {};
+      const [on, with_] = [thread?.providerInstanceId ?? provider, thread?.model ?? model];
+      const chosen = on && with_ ? ["--provider", on, "--model", with_] : [];
+      const title = mine[0]?.title ?? "A workflow asks";
+      opened = JSON.parse(
+        await t3(["start", project as string, "-", "--title", title, ...chosen], said),
+      ).threadId;
+    }
+    set("opened = ?", opened);
+  } catch (error) {
+    set("told = ?", null);
+    throw error;
+  }
+}
+const telling = new Map<string, number>();
+/** One try at a time for each thread, however many questions wait for it here. */
+async function tellOnce(tell: string) {
+  if ((telling.get(tell) ?? 0) > Date.now()) return;
+  telling.set(tell, Number.POSITIVE_INFINITY);
+  try {
+    await tellThread(tell);
+  } catch (error) {
+    // They are in the list all the same, and can be answered from there.
+    console.error(`${tell} was not told: ${(error as Error).message}`);
+  } finally {
+    telling.set(tell, Date.now() + AGAIN_MS);
+  }
+}
+
+/** Says something in a thread of T3 Code, such as how a workflow ended. One that is at work hears it next. It is held
+ * back while the thread waits for its person, whose answer it would be taken for. */
+export async function sayInT3(thread: string, text: string, signal?: AbortSignal): Promise<void> {
+  for (;;) {
+    const now = await look(thread);
+    if (!now || now.archived) throw new Error(`The thread ${thread} is archived or gone.`);
+    if (!waits(now)) break;
+    await pause(AGAIN_MS, signal);
+  }
+  await t3(["send", thread, "-"], text);
+}

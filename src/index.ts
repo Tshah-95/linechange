@@ -7,6 +7,7 @@ export {
   opening,
   openQuestions,
   type Question,
+  sayInT3,
   type T3,
 } from "./ask.js";
 export { check } from "./check.js";

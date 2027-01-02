@@ -188,6 +188,11 @@ export type Asked = {
   context?: string;
   /** How long it waits for an answer, such as "48h". As long as the workflow may take unless said. */
   within?: Duration;
+  /** A thread of T3 Code that is told of it, such as the one that started the workflow, in place of what would be
+   * opened. What comes while that thread is at work is told in one message, once it can hear it. */
+  tell?: string;
+  /** Once this is aborted it is asked no more, and the answer is null. */
+  unless?: AbortSignal;
 };
 
 /** The engine's id of a workflow, in the space of this connection. The client's own lookup leaves the space out and takes
@@ -328,7 +333,8 @@ function taskOf(hatchet: Hatchet, agent: Agent<Json, Json>, options: AgentOption
 /** What a running workflow does its work through. A workflow that starts over gets back the answers of
  * the steps that finished, each found by its key: the number it was asked for in. So what a workflow asks
  * for has to follow from its input and its answers, never from a clock or from which step ended first. A
- * check has a `flow` of its own, so checks at work side by side do not count into each other's numbers. */
+ * check has a `flow` of its own, and so has each input of `each`: what goes on side by side does not count into
+ * each other's numbers. */
 export class Flow {
   #asked = 0;
   constructor(
@@ -344,6 +350,9 @@ export class Flow {
     private readonly over = new AbortController(),
   ) {}
   readonly #key = () => `${this.prefix}${this.#asked++}`;
+  /** A part of this workflow that counts its own steps, since what goes on side by side ends in any order. */
+  readonly #own = (prefix: string) =>
+    new Flow(this.ctx, this.workflow, prefix, this.spent, this.began, this.heard, this.over);
 
   /** The workflow's own id. */
   get id(): string {
@@ -420,18 +429,7 @@ export class Flow {
     let run = first;
     let { dollars } = first;
     for (let rounds = 1; ; rounds++) {
-      const wrong = await check(
-        run,
-        new Flow(
-          this.ctx,
-          this.workflow,
-          `${key}.${rounds}.`,
-          this.spent,
-          this.began,
-          this.heard,
-          this.over,
-        ),
-      );
+      const wrong = await check(run, this.#own(`${key}.${rounds}.`));
       if (!wrong.length || rounds >= most) return { ...run, dollars, wrong, rounds };
       run = await this.#agent(`${key}.${rounds}`, task, {
         ...rest,
@@ -463,6 +461,26 @@ export class Flow {
     return { done, failed };
   }
 
+  /** Does something for many inputs side by side, where that is several steps, or a question and what follows from
+   * its answer. Each goes at its own pace with a `flow` of its own. One that fails is told apart and stops no other. */
+  async each<In, Out>(
+    inputs: In[],
+    work: (input: In, flow: Flow) => Promise<Out>,
+  ): Promise<{ done: { input: In; out: Out }[]; failed: { input: In; why: string }[] }> {
+    const key = this.#key();
+    const all = await Promise.allSettled(
+      inputs.map(async (input, i) => work(input, this.#own(`${key}.${i}.`))),
+    );
+    const done: { input: In; out: Out }[] = [];
+    const failed: { input: In; why: string }[] = [];
+    for (const [i, s] of all.entries()) {
+      const input = inputs[i] as In;
+      if (s.status === "fulfilled") done.push({ input, out: s.value });
+      else failed.push({ input, why: String(s.reason).slice(0, 500) });
+    }
+    return { done, failed };
+  }
+
   /** Runs a step that is code. One that has begun is not paused; the next waits. */
   code<In, Out>({ task }: CodeTask<In, Out>, input: In): Promise<Out> {
     const key = this.#key();
@@ -483,7 +501,7 @@ export class Flow {
   async #ask<T>(
     key: string,
     { task, name, answer }: AskTask<T>,
-    { title = name, question, context = "", within }: Asked,
+    { title = name, question, context = "", within, tell, unless }: Asked,
   ): Promise<T | null> {
     const { signal: over } = this.over;
     const stopped = this.ctx.abortController?.signal;
@@ -496,9 +514,10 @@ export class Flow {
     const asking: Asking = {
       ...{ ref, title, question, context, schema, workflow: this.workflow, run: this.id },
       within: within === undefined ? undefined : durationToMs(within),
+      tell,
     };
     await this.ctx.runChild<Json, Json>(task, { asking }, { key });
-    await settled(ref, answer, signal);
+    await settled(ref, answer, signal, unless);
     // Through the engine, so that it is the same answer whenever this workflow starts over.
     const taken = await this.ctx.runChild<Json, Json>(task, { take: ref }, { key: `${key}.said` });
     return taken.said ? answer.parse(taken.said.answer) : null;
