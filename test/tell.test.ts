@@ -160,8 +160,11 @@ describe.skipIf(process.platform === "win32")("a thread that is told", () => {
     await vi.waitFor(() => expect(sent()).toEqual(["thread send t-1 - --json"]), {
       timeout: 12_000,
     });
-    for (const ref of refs) expect(log()).toContain(` answer ${ref} --state `);
-    expect(log().match(/"enum"/g)).toHaveLength(1);
+    // Its words are in the log a moment after its name.
+    await vi.waitFor(() => {
+      for (const ref of refs) expect(log()).toContain(` answer ${ref} --state `);
+      expect(log().match(/"enum"/g)).toHaveLength(1);
+    });
     await vi.waitFor(() => expect(openQuestions().map((q) => q.opened)).toEqual(["t-1", "t-1"]));
     for (const ref of refs) await answerQuestion(ref, { next: "go" });
     expect((await out).done).toHaveLength(2);
