@@ -30,6 +30,7 @@ export {
 } from "./config.js";
 export type { AgentEvent } from "./events.js";
 export { limitsInUse, loginUse, type Use } from "./ledger.js";
+export { type Left, usageLeft } from "./left.js";
 export { LoginLimited, loginsOf, NoLogin } from "./logins.js";
 export { pausedNow, pauseWork, playWork } from "./paused.js";
 export { PRICES } from "./price.js";

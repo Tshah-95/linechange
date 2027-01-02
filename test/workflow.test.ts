@@ -11,6 +11,7 @@ import {
   defineWorkflow,
   type Hatchet,
   type StartsOn,
+  start,
 } from "../src/hatchet.js";
 
 // The engine, as far as a workflow can tell: it gives back what a step answered under the same key.
@@ -305,5 +306,47 @@ describe("a workflow that waits for an event", () => {
 
   it("does not go on with something else than it asked for", async () => {
     await expect(runs([{ answer: [{ ok: "maybe" }] }]).out).rejects.toThrow(/something else/);
+  });
+});
+
+describe("starting a workflow", () => {
+  const steps = (names: string[]) =>
+    defineWorkflow({
+      name: "long",
+      description: "",
+      build: (uses) => {
+        for (const name of names) uses.code(name, async () => null);
+        return async () => null;
+      },
+    });
+  const named = (n: number) => Array.from({ length: n }, (_, i) => `step${i}`);
+  /** As the engine lists: every name that begins so, the newest first, fifty unless told. */
+  const listing = (all: string[]) =>
+    ({
+      config: {},
+      task: (t: Any) => t,
+      durableTask: (t: Any) => ({
+        ...t,
+        runNoWait: async () => ({ getWorkflowRunId: async () => "w1" }),
+      }),
+      workflows: {
+        list: async ({ name, limit = 50 }: { name: string; limit?: number }) => ({
+          rows: all
+            .filter((n) => n.startsWith(name))
+            .slice(0, limit)
+            .map((n) => ({ name: n, metadata: { id: n } })),
+        }),
+      },
+    }) as unknown as Hatchet;
+
+  it("finds it among its own steps, however many", async () => {
+    const names = named(80);
+    const all = [...names.map((n) => `long-${n}`), "long"];
+    expect((await start(listing(all), steps(names), {})).id).toBe("w1");
+  });
+  it("says at once what keeps it from being built", async () => {
+    await expect(start(listing([]), steps(["part", "part"]), {})).rejects.toThrow(
+      "long has two steps called part.",
+    );
   });
 });

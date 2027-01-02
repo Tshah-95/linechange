@@ -720,8 +720,10 @@ export function bind(hatchet: Hatchet, workflows: Workflow[]) {
 
 /** Starts one workflow, once a worker has taken it up, and gives its id and its answer to come. */
 export async function start<In, Out>(hatchet: Hatchet, workflow: Workflow<In, Out>, input: In) {
+  // First, so that one that cannot be built says why here and not in a worker's log alone.
+  const { flows } = bind(hatchet, [workflow]);
   await known(hatchet, workflow.name);
-  const started = await bind(hatchet, [workflow]).flows.get(workflow.name).runNoWait(input);
+  const started = await flows.get(workflow.name).runNoWait(input);
   return {
     id: (await started.getWorkflowRunId()) as string,
     answer: () => started.output as Promise<Out>,

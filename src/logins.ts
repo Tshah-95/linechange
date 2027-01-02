@@ -13,7 +13,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { config, type Open, type Provider } from "./config.js";
-import { type Desk, restLogin, takePlace } from "./ledger.js";
+import { type Desk, restLogin, takePlace, weekOf } from "./ledger.js";
 import { NPX, putInPlace, WINDOWS } from "./paths.js";
 
 // The logins agents run on: your own, each signed in by its provider's own command. Which one an agent
@@ -95,17 +95,30 @@ export function rest(login: Login, limited: LoginLimited) {
   restLogin(login.path, until, limited instanceof SignedOut);
 }
 
+const HOUR = 3_600_000;
+/** How fast a login has to be used for its week to end with nothing left: percent an hour. One that is not known,
+ * or whose week is over, has a whole week. */
+function pace({ used, resetsAt }: Open): number {
+  const now = Date.now();
+  if (used === null || resetsAt === null || resetsAt <= now) return 100 / 168;
+  return Math.max(100 - used, 0.1) / Math.max((resetsAt - now) / HOUR, 1);
+}
+
 /** One of those that have a place, as `spread` says. */
 function spreadOver(logins: Login[], desk: Desk): Login {
   const { spread } = config().logins;
   const open: Open[] = logins.map(({ provider, name, path, atOnce }) => ({
     ...{ provider, name, path, atOnce },
     atWork: desk.atWork(path),
+    used: weekOf(path)?.used ?? null,
+    resetsAt: weekOf(path)?.resetsAt ?? null,
   }));
   // Beginning each time with another, so that equals take turns.
   const from = desk.turn % open.length;
   const turned = [...open.slice(from), ...open.slice(0, from)];
-  const share = (o: Open) => o.atWork / o.atOnce;
+  // Where no login says what it has left, by their places.
+  const byPace = spread === "left" && open.some((o) => o.used !== null);
+  const share = (o: Open) => (byPace ? (o.atWork + 1) / pace(o) : o.atWork / o.atOnce);
   const chosen =
     typeof spread === "function"
       ? spread(open)

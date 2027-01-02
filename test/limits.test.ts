@@ -5,7 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { defineAgent } from "../src/agent.js";
 import { config, configure, type Open } from "../src/config.js";
-import { leavePlace, limitsInUse, loginUse, mayBegin, tellUsed, turnOf } from "../src/ledger.js";
+import {
+  keepWeek,
+  leavePlace,
+  limitsInUse,
+  loginUse,
+  mayBegin,
+  tellUsed,
+  turnOf,
+} from "../src/ledger.js";
+import { freshen } from "../src/left.js";
 import { LoginLimited, LoginsFull, loginsOf, nextLogin, rest } from "../src/logins.js";
 import { PROVIDERS, runAgent } from "../src/run.js";
 import type { Settings } from "../src/settings.js";
@@ -139,6 +148,36 @@ describe("a login", () => {
       });
       expect(new Set(names).size).toBe(3);
     }
+  });
+
+  it("gets agents by what is left of its week and how soon that ends", async () => {
+    set({ logins: { spread: "left" } });
+    // Codex says nothing, and neither may Claude: then by their places.
+    await freshen("claude", async () => ({ used: null, resetsAt: null }));
+    expect(many(6)).toEqual({ one: 2, two: 2, three: 2 });
+    for (let i = 0; i < 6; i++) leavePlace(`r${i}`);
+    // 60% in 12 hours, 10% in 12 hours, and a week that ended and began anew: 5, 0.8 and 0.6 an hour.
+    const [one, two, three] = folders();
+    keepWeek(one, { used: 40, resetsAt: Date.now() + 12 * HOUR });
+    keepWeek(two, { used: 90, resetsAt: Date.now() + 12 * HOUR });
+    keepWeek(three, { used: 99, resetsAt: Date.now() - HOUR });
+    expect(many(13)).toEqual({ one: 11, two: 1, three: 1 });
+    // One that is full sends the rest on.
+    expect(many(10, 13).one).toBe(4);
+  });
+
+  it("is asked what it has left every ten minutes, and only where that is what counts", async () => {
+    let asked = 0;
+    const ask = async () => {
+      asked++;
+      return { used: 1, resetsAt: null };
+    };
+    await freshen("claude", ask);
+    expect(asked).toBe(0);
+    set({ logins: { spread: "left" } });
+    await Promise.all([freshen("claude", ask), freshen("claude", ask)]);
+    await freshen("claude", ask);
+    expect(asked).toBe(3);
   });
 
   it("is free again when its run is over, however it ended", async () => {

@@ -26,6 +26,7 @@ import {
   turnOf,
   watchesDollars,
 } from "./ledger.js";
+import { freshen } from "./left.js";
 import {
   carry,
   type Login,
@@ -342,6 +343,7 @@ export async function runAgent<In, Out>(
       const last = login?.name ?? (mark.login || resume?.run.login);
       const may = (l: Login) => !options.login || l.name === options.login;
       try {
+        await freshen(on);
         login = nextLogin(on, { id, workflow }, may, session ? last : undefined);
         full = false;
       } catch (error) {

@@ -24,6 +24,7 @@ const GONE = 5 * MINUTE;
 const TABLES = `
 create table if not exists places (run text primary key, login text not null, provider text not null, workflow text not null, pid integer not null, began text not null) strict;
 create table if not exists rests (login text primary key, until real not null, out integer not null) strict;
+create table if not exists weeks (login text primary key, used real, resets real, at real not null) strict;
 create table if not exists turns (provider text primary key, turn integer not null) strict;
 create table if not exists begun (n integer primary key, run text not null unique, workflow text not null, provider text not null, at real not null, went integer not null, seen real not null) strict;
 create index if not exists begun_at on begun (at);
@@ -164,6 +165,17 @@ export const restLogin = (login: string, until: number, out: boolean) =>
   db()
     .prepare("insert or replace into rests values (?, ?, ?)")
     .run(login, until, out ? 1 : 0);
+
+/** How much of its week a login had used when it was last asked, by `at`. */
+export const weekOf = (login: string) =>
+  db().prepare("select used, resets as resetsAt, at from weeks where login = ?").get(login) as
+    | { used: number | null; resetsAt: number | null; at: number }
+    | undefined;
+export const keepWeek = (login: string, week: { used: number | null; resetsAt: number | null }) => {
+  db()
+    .prepare("insert or replace into weeks values (?, ?, ?, ?)")
+    .run(login, week.used, week.resetsAt, Date.now());
+};
 
 /** Agents at work now, as this machine's workers say. */
 export const runsAtWork = () =>

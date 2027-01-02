@@ -33,10 +33,15 @@ export type Open = {
   path: string;
   atWork: number;
   atOnce: number;
+  /** The percentage of its week it had used when last asked, and when that week ends. Only known with
+   * `spread = "left"`, or to whoever calls `usageLeft`. */
+  used: number | null;
+  resetsAt: number | null;
 };
 /** Which login the next agent goes to. `even`: the one with the smallest share of its places taken.
- * `turns`: each in turn. `fill`: the first that has a place, in the order they are listed. Or your own. */
-export type Spread = "even" | "turns" | "fill" | ((open: Open[]) => Open);
+ * `turns`: each in turn. `fill`: the first that has a place, in the order they are listed.
+ * `left`: by what each has left of its week and how soon that ends. Or your own. */
+export type Spread = "even" | "turns" | "fill" | "left" | ((open: Open[]) => Open);
 
 /** In any stretch of this length, and not by the clock. Dollars are at list price, as runs are priced. */
 export type Amount = { agents?: number; dollars?: number };

@@ -28,7 +28,7 @@ per_day = { agents = 100, dollars = 50 }
 claude = ["~/.claude", { folder = "~/.claude-work", at_once = 30 }, { key_in = "ANTHROPIC_API_KEY" }]
 codex = ["~/.codex"]
 at_once = 15                        # agents on each login that does not say its own
-spread = "even"                     # or "turns", or "fill"
+spread = "even"                     # or "turns", "fill" or "left"
 
 [models.best]                       # best, good and fast
 claude = "claude-opus-5-6"
@@ -76,7 +76,7 @@ In code the same settings are in camel case: `configure({ limits: { perDay: { do
 
 ## Logins
 
-- **`even`** gives the next agent to the login with the smallest share of its places taken. A login with `at_once = 30` gets twice as many as one with 15. **`turns`** goes round them, and **`fill`** uses the first until it is full. In code it can be a function: `spread: (open) => open[0]`.
+- **`even`** gives the next agent to the login with the smallest share of its places taken. A login with `at_once = 30` gets twice as many as one with 15. **`turns`** goes round them, and **`fill`** uses the first until it is full. **`left`** goes by how much of its week each has left and how soon that ends, so that nothing is left over when it does: one with 60% left until noon gets most of the agents, and one with 10% left until evening gets few. Claude says how much it has used (asked every ten minutes, at no cost); Codex does not yet, so its logins are spread evenly. In code it can be a function: `spread: (open) => open[0]`.
 - A conversation stays on its login while it can, since its prompt is cached there.
 - A login at its limit rests until it resets, and its agents go on with another. When all of them rest, agents wait and their minutes stand still.
 - An API key costs money for each call, so it is used only while every subscription rests. Name the environment variable it is in, never the key itself.

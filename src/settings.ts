@@ -81,7 +81,7 @@ const shape = (path: z.ZodType<string>) => {
           claude: z.array(login),
           codex: z.array(login),
           atOnce: count,
-          spread: z.enum(["even", "turns", "fill"]),
+          spread: z.enum(["even", "turns", "fill", "left"]),
         })
         .partial(),
       limits: limit.extend({
